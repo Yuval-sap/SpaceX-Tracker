@@ -26999,7 +26999,8 @@
                     // X's player was opened on this page already: the page loads again first (a fresh memory for it - see
                     // openLiveVideo) and only then opens the window with the broadcast, not the window twice
                     if (window._xPlayerOpenedThisPage && 'credentialless' in HTMLIFrameElement.prototype && nextLaunch && nextLaunch.id
-                        && !(typeof nasaLiveStreamFor === 'function' && nasaLiveStreamFor(nextLaunch))) {
+                        && !(typeof nasaLiveStreamFor === 'function' && nasaLiveStreamFor(nextLaunch)
+                            && !(window._heroXBroadcast && window._heroXBroadcast.id) && !nextLaunch.xBroadcastId)) {
                         try { sessionStorage.setItem('reopenLiveAfterReload', JSON.stringify({ id: nextLaunch.id, at: Date.now() })); } catch (e) { }
                         location.reload();
                         return;
@@ -28600,8 +28601,8 @@ setTimeout(() => {
             }
 
             const liveSrcUrl = m.hasLiveVideo ? (m.liveVideoUrl || m.liveUrl || "") : "";
-            // NASA's own YouTube broadcast (crew and other NASA flights) takes the player whenever it is on air -
-            // ahead of SpaceX's on X, and in the hour or more before SpaceX's coverage even starts
+            // SpaceX's X broadcast takes precedence when available; NASA's YouTube broadcast is used when
+            // no X broadcast is available (e.g. before SpaceX goes live) or when the viewer switches to YouTube.
             const nasaLiveId = nasaLiveStreamFor(m);
             const confirmedYoutubeId = nasaLiveId || (liveSrcUrl ? extractYoutubeId(liveSrcUrl) : null);
             // Widened to match renderHeroLiveButton's own window (was 25, that one was 15 -
@@ -28646,7 +28647,7 @@ setTimeout(() => {
                 // goes on, so when SpaceX ends the launch's broadcast and starts a new one - e.g. for re-entry on a
                 // day-long Starship flight - that is the one played, not Launch Library's copy of the first)
                 const heroXId = heroX && heroX.id && (m.id === currentHeroMissionId || namesReferToSameMission(m.patchTagName || m.name, '', heroX.heroName)) ? heroX.id : null;
-                xId = nasaLiveStreamFor(m) ? null : heroXId || m.xBroadcastId || (fresh && fresh.xBroadcastId)
+                xId = heroXId || m.xBroadcastId || (fresh && fresh.xBroadcastId)
                     || savedXBroadcastFor(m.patchTagName || m.name);
                 window._liveOnX = !!xId;
                 const ytPlay = document.getElementById('modal-live-yt-play');
@@ -28800,14 +28801,13 @@ setTimeout(() => {
                     openLiveVideo();
                 }
             };
-            // NASA mission whose broadcast neither Launch Library copy listed: ask NASA's channel. When it is found, the
-            // player takes it - moved off X or the Spaceflight Now fallback if it is already open on one of them.
+            // NASA mission whose broadcast neither Launch Library copy listed: ask NASA's channel. When it is found,
+            // upgrade the player only if it isn't already showing SpaceX's X broadcast (or if the viewer chose YouTube).
             lookUpNasaLiveOnYoutube(m).then(nasaId => {
                 if (!nasaId || !window._openMissionObj || window._openMissionObj.id !== m.id) return;
                 applyXId();
                 syncModalLiveButtonLabel();
-                if (videoSection && !videoSection.classList.contains('hidden')) {
-                    stopXBroadcast();
+                if (videoSection && !videoSection.classList.contains('hidden') && (!xId || preferYoutube)) {
                     openLiveVideo();
                 }
             });
