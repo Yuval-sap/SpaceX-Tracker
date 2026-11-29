@@ -704,7 +704,14 @@ const ascAltPre = (tb) => PRE_K * (VEH === 'fh' && tb > 128 ? ascAltB(128) + (as
 const altM = ascAltPre(145), vM = (ascAltPre(145) - ascAltPre(144)) * rMid;                    // km and km/s at staging
 const ascAlt = (t) => {
   if (t <= meco) return ascAltPre(ascW(t));
-  const T = Math.max(30, seco1 - meco), u = Math.min(1, (t - meco) / T), d = secoAlt - altM, m0 = Math.max(0, Math.min(vM * T, 2.1 * Math.abs(d))), m1 = (SS_INSERT ? SS_INSERT.vr : SS_VR) * T,   /* (climbing into the ellipse at cutoff) */ u2 = u * u, u3 = u2 * u;
+  const T = Math.max(30, seco1 - meco), u = Math.min(1, (t - meco) / T), d = secoAlt - altM, v1 = SS_INSERT ? SS_INSERT.vr : SS_VR;
+  // Smooth vertical-velocity decay v_z(u) = v1 + (vM - v1) * (1 - u)^p:
+  // matches vM exactly at MECO (no downward pitch snap at staging), v1 at SECO, and climbs monotonically.
+  if (d > v1 * T + 0.5 && vM > d / T) {
+    const p = Math.max(0.2, (vM - v1) / (d / T - v1) - 1);
+    return altM + T * (v1 * u + (vM - v1) * (1 - Math.pow(1 - u, p + 1)) / (p + 1));
+  }
+  const m0 = Math.max(0, Math.min(vM * T, 2.5 * Math.abs(d))), m1 = v1 * T, u2 = u * u, u3 = u2 * u;
   return (2 * u3 - 3 * u2 + 1) * altM + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * secoAlt + (u3 - u2) * m1;
 };
 // ground speed: the base profile's to staging, scaled to the speed SpaceX's webcasts show there for each kind of
@@ -3683,9 +3690,16 @@ function frame() {
       bd.obj.quaternion.copy(qStack);
     } else {
       const v = heading(bd.at, simT), up = p.clone().normalize();
-      const flip = clamp01((simT - bd.sep - 3) / 25);
+      const flipStart = bd.sep + 2.5;
+      const flipDur = (bd.bbStart != null && bd.bbStart > flipStart + 6) ? Math.min(22, Math.max(10, bd.bbStart - flipStart)) : 26;
+      const flip = clamp01((simT - flipStart) / flipDur);
       const d0 = v.lengthSq() > 1e-12 ? v.clone().normalize() : up;
-      let d = d0.clone().multiplyScalar(1 - 2 * flip).add(up.clone().multiplyScalar(0.0001)).normalize();
+      // Real 180° nose-up pitch-over in the vertical pitch plane (d0 -> upward perp -> -d0)
+      const perp = up.clone().addScaledVector(d0, -up.dot(d0));
+      if (perp.lengthSq() < 1e-6) perp.copy(UPY).addScaledVector(d0, -UPY.dot(d0));
+      perp.normalize();
+      const flipAng = Math.PI * smooth(flip);
+      let d = d0.clone().multiplyScalar(Math.cos(flipAng)).addScaledVector(perp, Math.sin(flipAng)).normalize();
       d.lerp(up, smooth((simT - (bd.landT - 70)) / 40)).normalize();   // upright over its last minute
       // still moving sideways after separation: keep the lateral offset (Falcon Heavy's two side boosters)
       const away = clamp01((simT - bd.sep) / 40);
