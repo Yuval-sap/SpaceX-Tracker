@@ -3755,7 +3755,8 @@ function frame() {
     pl.material.uniforms.time.value = ptime;
     const bAlt = p.length() / SCALE - RE;
     pl.material.uniforms.spread.value = 1 + Math.min(4, bAlt / 18);
-    pl.material.uniforms.diamonds.value = 1 - smooth(bAlt / 14); pl.material.uniforms.vac.value = smooth((bAlt - 30) / 50);
+    pl.material.uniforms.diamonds.value = 1 - smooth(bAlt / 14);
+    pl.material.uniforms.vac.value = smooth((bAlt - 30) / 50) * (simT >= bd.sep ? 0.55 : 1);
     // near the ground the flame is only as long as the room under the engines (the models are enlarged, the altitude is not)
     const onStack = simT < bd.sep, room = (bAlt * SCALE + (onStack ? 0 : hangNow)) / ((VEH === 'ss' ? 140 : 80) * VS * sc);
     pl.material.uniforms.len.value = Math.min(1 - 0.35 * clamp01(bAlt / 60), onStack ? 0.2 + room : Math.max(0.06, room));
@@ -3779,7 +3780,6 @@ function frame() {
     setTip(bd.tip, bd.path[bi].p, p, simT > bd.sep && simT <= bd.landT && !gone);
     setFlownLine(bd.done, bd.tip, flownLineFade(p));
     bd.label.visible = simT >= bd.sep && !gone && !(camMode === 'earth' && simT > bd.landT + 10) && !(camMode === 'orbit');
-    if (playing && simT > bd.sep && burn) { const n = Math.min(6, Math.ceil(dt * speed * 2)); for (let k = 0; k < n; k++) emit(p, [1.0, 0.6, 0.3]); }
   });
   const s2Burn = simT >= 0 && (separated ? inBurn(S2_BURNS, simT) : false);
   if (upper.userData.heat) {                                     // the ship's re-entry
@@ -3850,7 +3850,8 @@ function frame() {
   glowS2.material.opacity = flownLineFade(pS2); if (glowS2.material.opacity < 0.02) glowS2.visible = false;
   if (playing && simT > 0) {
     const n = Math.min(8, Math.ceil(dt * speed * 2));
-    for (let k = 0; k < n; k++) { if (stackBurn) emit(pS2, [1.0, 0.55, 0.25]); if (s2Burn) emit(upper.position, [0.55, 0.8, 1.0]); }
+    const s2Landing = VEH === 'ss' && A.s2.lbStart != null && simT >= A.s2.lbStart;
+    for (let k = 0; k < n; k++) { if (stackBurn) emit(pS2, [1.0, 0.55, 0.25]); if (s2Burn && !s2Landing) emit(upper.position, [0.55, 0.8, 1.0]); }
   }
   for (let i = 0; i < TRAIL_N; i++) if (trailAge[i] < 1) trailAge[i] = Math.min(1, trailAge[i] + dt * (0.12 + Math.min(speed, 200) * 0.004));
   trailGeo.attributes.position.needsUpdate = trailGeo.attributes.age.needsUpdate = trailGeo.attributes.color.needsUpdate = trailGeo.attributes.lit.needsUpdate = trailGeo.attributes.inert.needsUpdate = trailGeo.attributes.born.needsUpdate = true;
