@@ -287,10 +287,6 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 // ================================================================ language, units, embed
 // Embedded in the site (same-origin iframe): language and units follow the parent page live, the launch comes
@@ -1033,16 +1029,6 @@ container.appendChild(labels.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.00001, 2000);
-// Subtle cinematic bloom (flames, glowing MVac bell, re-entry plasma) with graceful fallback to direct render
-let composer = null, bloomPass = null;
-try {
-  const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType });
-  composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.30, 0.42, 0.86);
-  composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
-} catch (e) { composer = null; }
 // "Up" on the screen is away from the Earth at whatever the camera follows (north, in the whole-Earth view), so the
 // horizon lies level and a rocket leaving its pad climbs up the screen. OrbitControls takes its axis from camera.up
 // only when it is made, so it is remade when that direction has turned (never in the middle of a drag).
@@ -4154,7 +4140,7 @@ function frame() {
   clearLabel(vehLabel, null, VEH === 'ss' ? 123 : 70); clearLabel(s2Label, upper, VEH === 'ss' ? 52 : 28);
   boosterDefs.forEach(bd => clearLabel(bd.label, bd.obj, VEH === 'ss' ? 71 : 47));
   updateSimAudio(altKm, showB && fb ? fb : null);
-  if (composer) composer.render(); else renderer.render(scene, camera);
+  renderer.render(scene, camera);
   labels.render(scene, camera);
   renderPip(separated, radial);
   requestAnimationFrame(frame);
@@ -4218,8 +4204,6 @@ if (sndBtn) sndBtn.onclick = () => {
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight); labels.setSize(innerWidth, innerHeight);
-  if (composer) composer.setSize(innerWidth, innerHeight);
-  if (bloomPass) bloomPass.setSize(innerWidth, innerHeight);
   trail.material.uniforms.scale.value = innerHeight;
 });
 // follow the site's language / units live
