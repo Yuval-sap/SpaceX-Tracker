@@ -657,11 +657,11 @@ function warp(pairs) {
   };
 }
 
-// ---------------------------------------------------------------- the ascent (base: a Falcon 9 to ~212 km, MECO 145 s, SECO 530 s)
-// downrange integrated from the speeds a Falcon 9 webcast shows (about 8,000 km/h at MECO, 27,000 at SECO)
-const ASC = [[-1, 0, 0], [0, 0, 0], [10, 0.15, 0], [20, 0.72, 0.03], [30, 1.6, 0.16], [40, 3.6, 0.7], [50, 6.5, 1.8],   // (the pitch-over starts gently, about 10 s in)
-  [67, 12.5, 4.6], [90, 24, 14.4], [120, 45, 43], [135, 58, 66], [145, 68, 85],
-  [160, 82, 117], [176, 100, 154], [210, 124, 238], [250, 145, 350], [300, 163, 517], [350, 178, 722], [400, 192, 970], [450, 203, 1265], [490, 208, 1535], [530, 212, 1829]];
+// ---------------------------------------------------------------- the ascent (base: a Falcon 9 ASDS to ~195 km, MECO 145 s, SECO 530 s)
+// calibrated to real SpaceX Falcon 9 webcasts (with Max-Q throttle-down ~T+0:50–1:15, ~1,500 km/h at 12 km, ~7,700 km/h at MECO)
+const ASC = [[-1, 0, 0], [0, 0, 0], [10, 0.14, 0], [20, 0.65, 0.02], [30, 1.55, 0.12], [40, 3.1, 0.45], [50, 5.2, 1.15],   // (the pitch-over starts gently, about 10 s in)
+  [60, 8.0, 2.35], [72, 12.0, 4.6], [90, 20.5, 11.5], [120, 39.5, 36.5], [135, 53.0, 58.0], [145, 64.0, 76.5],
+  [160, 78, 108], [176, 94, 145], [210, 118, 228], [250, 138, 340], [300, 156, 505], [350, 170, 710], [400, 180, 955], [450, 186, 1250], [490, 190, 1520], [530, 195, 1815]];
 const ascAltB = monotone(ASC, 1), ascDrB = monotone(ASC, 2);
 // the orbit's altitude as SpaceX published it for this flight (the mission page's own text), when it did
 const OFFICIAL_ALT = REAL_ORBIT && REAL_ORBIT.alt >= 140 && REAL_ORBIT.alt <= 700 ? REAL_ORBIT.alt : isFinite(cfg.orbitAltKm) && cfg.orbitAltKm >= 140 && cfg.orbitAltKm <= 600 && (VEH === 'ss' || orbitKind === 'LEO' || orbitKind === 'SSO' || orbitKind === 'ISS') ? +cfg.orbitAltKm : null;
@@ -690,26 +690,26 @@ if (VEH === 'ss' && OFFICIAL_ALT && OFFICIAL_ALT > SS_SECO_ALT + 5 && A.s2.ses2 
     SS_INSERT = { vh: sol.vh, vr: sol.vr, dv: Math.sqrt(MU / ra) - sol.va, rp: (lo + hi) / 2 - RE };
   }
 }
-const secoAlt = SS_INSERT ? SS_SECO_ALT : OFFICIAL_ALT ?? (VEH === 'ss' ? SS_SECO_ALT : orbitKind === 'ISS' ? 205 : orbitKind === 'SSO' ? 300 : isStarlink ? 230 : 212);
+const secoAlt = SS_INSERT ? SS_SECO_ALT : OFFICIAL_ALT ?? (VEH === 'ss' ? SS_SECO_ALT : orbitKind === 'ISS' ? 200 : orbitKind === 'SSO' ? 215 : isStarlink ? 185 : 195);
 // (a Falcon Heavy: its side boosters let go at about the height a Falcon 9 stages at - 128 s into the base profile)
 const ascW = warp(VEH === 'fh' ? [[0, 0], [128, beco], [145, meco], [530, seco1]] : [[0, 0], [145, meco], [530, seco1]]);
 const rPre = VEH === 'fh' ? 128 / beco : 145 / meco, rMid = VEH === 'fh' ? 17 / (meco - beco) : rPre;   // base seconds per real second
 // altitude: the base climb to staging (a Falcon Heavy's core keeps climbing at the same rate after its side boosters
 // go), then one smooth curve from there to the orbit's altitude, flat at engine cutoff
-// (Starship's stack climbs lower than a Falcon 9 to staging: Flight 15's webcast showed 48.4 km at T+2:10, the Falcon 9
-// curve gave 58 - the same shape, 0.83 of the height)
-const PRE_K = VEH === 'ss' ? 0.83 : 1;
+// (Starship's stack climbs lower than a Falcon 9 to staging: Flight 15's webcast showed 48.4 km at T+2:10;
+// RTLS Falcon 9 boosters also stage slightly lower than ASDS flights, ~59 km vs ~64 km)
+const mainLand = ((boosterDefs.find(b => b.id === 'b' || b.id === 'center') || {}).land || {}).kind;
+const PRE_K = VEH === 'ss' ? 0.88 : (VEH === 'f9' && mainLand === 'rtls') ? 0.92 : 1;
 const ascAltPre = (tb) => PRE_K * (VEH === 'fh' && tb > 128 ? ascAltB(128) + (ascAltB(tb) - ascAltB(128)) * (rPre / rMid) : ascAltB(tb));
 const altM = ascAltPre(145), vM = (ascAltPre(145) - ascAltPre(144)) * rMid;                    // km and km/s at staging
 const ascAlt = (t) => {
   if (t <= meco) return ascAltPre(ascW(t));
-  const T = Math.max(30, seco1 - meco), u = Math.min(1, (t - meco) / T), d = secoAlt - altM, m0 = Math.max(0, Math.min(vM * T, 2.8 * Math.abs(d))), m1 = (SS_INSERT ? SS_INSERT.vr : SS_VR) * T,   /* (climbing into the ellipse at cutoff) */ u2 = u * u, u3 = u2 * u;
+  const T = Math.max(30, seco1 - meco), u = Math.min(1, (t - meco) / T), d = secoAlt - altM, m0 = Math.max(0, Math.min(vM * T, 2.1 * Math.abs(d))), m1 = (SS_INSERT ? SS_INSERT.vr : SS_VR) * T,   /* (climbing into the ellipse at cutoff) */ u2 = u * u, u3 = u2 * u;
   return (2 * u3 - 3 * u2 + 1) * altM + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * secoAlt + (u3 - u2) * m1;
 };
 // ground speed: the base profile's to staging, scaled to the speed SpaceX's webcasts show there for each kind of
-// flight (km/s); then on the base profile's shape up to the speed the orbit itself has over the ground
-const mainLand = ((boosterDefs.find(b => b.id === 'b' || b.id === 'center') || {}).land || {}).kind;
-const V_MECO = VEH === 'ss' ? 1.65 : VEH === 'fh' ? (mainLand === 'expend' ? 3.6 : 2.9) : mainLand === 'rtls' ? 1.65 : mainLand === 'expend' ? 2.6 : 2.25;
+// flight (km/s); then on the rocket-equation shape up to the speed the orbit itself has over the ground
+const V_MECO = VEH === 'ss' ? 1.65 : VEH === 'fh' ? (mainLand === 'expend' ? 3.6 : 2.9) : mainLand === 'rtls' ? 1.65 : mainLand === 'expend' ? 2.6 : 2.15;
 const bp = (x) => ascDrB(x + 0.5) - ascDrB(x - 0.5);            // the base profile's ground speed, km per base second
 const vhM = Math.sqrt(Math.max(0.05, V_MECO * V_MECO - vM * vM));
 const vhB = VEH === 'fh' ? Math.sqrt(Math.max(0.05, 1.6 * 1.6 - Math.pow((ascAltB(128) - ascAltB(127)) * rPre, 2))) : 0;   // at the side boosters' separation
@@ -720,11 +720,14 @@ let vhS = 7.4, drPost = null;                                   // vhS: the orbi
 // cutoff against the share of the burn's time, from Flight 15's webcast (5,800 km/h at staging; 7,450 at T+3:42, 9,061
 // at 4:30, 11,942 at 5:30, 21,666 at 7:31, ~26,500 at cutoff)
 const SS_VSHAPE = monotone([[0, 0, 0], [0.1, 0, 0.03], [0.23, 0, 0.1], [0.36, 0, 0.18], [0.53, 0, 0.31], [0.7, 0, 0.5], [0.86, 0, 0.765], [1, 0, 1]], 2);
+// Falcon 9 / Heavy second stage (single MVac, ~0.8 G at SES-1 rising to ~3.5-4 G near SECO-1):
+// likewise accelerates slowly in the first half of the burn and sharply in the final two minutes
+const F9_VSHAPE = monotone([[0, 0, 0], [0.1, 0, 0.04], [0.25, 0, 0.125], [0.4, 0, 0.235], [0.55, 0, 0.37], [0.7, 0, 0.54], [0.85, 0, 0.755], [1, 0, 1]], 2);
 function buildPost() {
-  const n = Math.ceil(Math.max(30, seco1 - meco)) + 2, out = new Float64Array(n), b0 = bp(145.5), b1 = bp(529);
+  const n = Math.ceil(Math.max(30, seco1 - meco)) + 2, out = new Float64Array(n);
   for (let i = 1; i < n; i++) {
-    const x = Math.min(529.5, ascW(meco + i - 0.5));
-    const f = VEH === 'ss' ? SS_VSHAPE(clamp01((i - 0.5) / Math.max(30, seco1 - meco))) : clamp01((bp(x) - b0) / (b1 - b0));
+    const u = clamp01((i - 0.5) / Math.max(30, seco1 - meco));
+    const f = VEH === 'ss' ? SS_VSHAPE(u) : F9_VSHAPE(u);
     out[i] = out[i - 1] + vhM + (vhS - vhM) * f;
   }
   drPost = out;
