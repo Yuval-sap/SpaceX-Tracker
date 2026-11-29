@@ -912,7 +912,7 @@ function s2Inertial(t) {                                         // scene units
 const B_ASDS = [[149, 71, 79], [180, 98, 138], [220, 118, 212], [260, 124, 286], [300, 118, 360], [340, 92, 436], [363, 66, 480], [386, 42, 524],
   [400, 31, 548], [420, 19, 578], [440, 10.5, 590], [460, 5.2, 596], [480, 2.4, 598.8], [495, 0.45, 599.85], [500, 0.05, 599.99], [502, 0, 600]];
 const B_RTLS = [[149, 71, 79], [160, 80, 90], [185, 92, 98], [210, 103, 99], [240, 112, 92], [270, 116, 78], [300, 112, 62], [330, 98, 44], [360, 76, 27],
-  [380, 58, 17], [400, 40, 9], [420, 24, 4], [440, 8, 1.2], [455, 1.4, 0.2], [462, 0.12, 0.01], [465, 0, 0]];
+  [380, 56, 17], [400, 36, 9], [420, 16.5, 3.8], [440, 2.8, 0.85], [455, 0.65, 0.15], [462, 0.06, 0.01], [465, 0, 0]];
 // (Super Heavy, from Flight 15's webcast: 92.3 km at T+3:42 near the top of its arc, 81.3 at 4:30, 36.6 at 5:30)
 const B_SH = [[141, 58, 62], [146, 61, 66], [165, 72, 72], [182, 84, 74], [222, 92.3, 70], [245, 90.5, 63], [270, 81.3, 52], [300, 63, 36], [330, 36.6, 18], [345, 21, 10], [355, 12.5, 5], [370, 2.2, 0.8], [376, 0.95, 0.28], [381, 0.42, 0.1], [385, 0.18, 0.012], [389, 0.07, 0], [392, 0.025, 0], [395, 0, 0]];   // (over the pad before its body reaches the arms: straight down between them)   // (down to the pad: its hang lifts it into the arms, 88 m up)
 const B_EXP = [[149, 71, 79], [200, 108, 165], [260, 128, 280], [320, 118, 390], [380, 78, 495], [430, 30, 575], [479, 0, 625]];
@@ -958,6 +958,11 @@ function makeBooster(bd) {
     return u.multiplyScalar(r + dh);
   };
   bd.landFixed = k === 'expend' ? null : bd.fixedAt(bd.landT);
+  // Earth-fixed horizontal downrange direction at separation (used as a stable pitch-plane axis for the flip/boostback)
+  const sepP = fixedOnTrack(altSep, drSep), sepUp = sepP.clone().normalize();
+  const sepStep = fixedOnTrack(altSep, drSep + 2).sub(sepP);
+  bd.sepFwdFixed = sepStep.sub(sepUp.clone().multiplyScalar(sepStep.dot(sepUp))).normalize();
+  bd.sepPitch = Math.atan2(Math.max(0, ascAlt(sep) - ascAlt(sep - 1)), Math.max(0.05, (ascDr(sep) - ascDr(sep - 1)) * (RE + altSep) / RE));
   bd.burns = [[0, bd.who === 'side' ? beco : meco]];
   if (bd.bbStart != null) bd.burns.push([bd.bbStart, bd.bbEnd]);
   if (bd.entryStart != null) bd.burns.push([bd.entryStart, bd.entryEnd]);
@@ -3514,6 +3519,12 @@ function heading(fn, t) {
   const d = overGround.normalize().multiplyScalar(1 - k).add(inertial.normalize().multiplyScalar(k));
   return d.lengthSq() > 1e-12 ? d.normalize() : b.clone().normalize();
 }
+// Pure Earth-relative velocity direction (no inertial Earth-rotation mix): used for returning boosters
+function groundHeading(fn, t) {
+  const h = 0.5, a = fn(t - h), b = fn(t + h);
+  const d = toInertial(toFixed(b, t + h).sub(toFixed(a, t - h)), t);
+  return d.lengthSq() > 1e-12 ? d.normalize() : b.clone().normalize();
+}
 let speedNow = 2, lastSimMinute = null;
 
 function setHeat(s, h) { s.visible = h > 0.02; s.material.opacity = Math.min(1, h * 1.2); }
@@ -3689,18 +3700,40 @@ function frame() {
       bd.obj.position.copy(p).add(bd.offset.clone().multiplyScalar(sc).applyQuaternion(qStack));
       bd.obj.quaternion.copy(qStack);
     } else {
-      const v = heading(bd.at, simT), up = p.clone().normalize();
+      const up = p.clone().normalize();
+      const vG = groundHeading(bd.at, simT);
+      // Local downrange horizontal axis in the launch plane (never reverses during boostback)
+      const fwd = toInertial(bd.sepFwdFixed.clone(), simT);
+      fwd.sub(up.clone().multiplyScalar(fwd.dot(up)));
+      if (fwd.lengthSq() < 1e-6) fwd.copy(UPY).sub(up.clone().multiplyScalar(UPY.dot(up)));
+      fwd.normalize();
+      // Booster nose attitude in the (fwd, up) plane: 0 = downrange (+fwd), PI/2 = straight up, PI = back toward pad (-fwd).
+      // The nose ALWAYS stays in [0, PI] (above the horizon) and flips smoothly nose-up through space.
+      const angSep = bd.sepPitch != null ? bd.sepPitch : 0.55;
       const flipStart = bd.sep + 2.5;
-      const flipDur = (bd.bbStart != null && bd.bbStart > flipStart + 6) ? Math.min(22, Math.max(10, bd.bbStart - flipStart)) : 26;
+      const hasBB = bd.bbStart != null && bd.bbEnd != null;
+      const flipDur = hasBB ? Math.min(20, Math.max(8, bd.bbStart - flipStart)) : 26;
       const flip = clamp01((simT - flipStart) / flipDur);
-      const d0 = v.lengthSq() > 1e-12 ? v.clone().normalize() : up;
-      // Real 180° nose-up pitch-over in the vertical pitch plane (d0 -> upward perp -> -d0)
-      const perp = up.clone().addScaledVector(d0, -up.dot(d0));
-      if (perp.lengthSq() < 1e-6) perp.copy(UPY).addScaledVector(d0, -UPY.dot(d0));
-      perp.normalize();
-      const flipAng = Math.PI * smooth(flip);
-      let d = d0.clone().multiplyScalar(Math.cos(flipAng)).addScaledVector(perp, Math.sin(flipAng)).normalize();
-      d.lerp(up, smooth((simT - (bd.landT - 70)) / 40)).normalize();   // upright over its last minute
+      const angHold = hasBB ? 2.88 : 2.52;   // 165° for boostback (engines firing downrange), 144° for ASDS retrograde entry coast
+      const angFlip = angSep + (angHold - angSep) * smooth(flip);
+      // True retrograde angle during descent (engines into airflow, nose leaning backward above horizon)
+      const retro = vG.clone().negate();
+      const angRetro = Math.atan2(Math.max(0.08, retro.dot(up)), retro.dot(fwd));
+      let d;
+      if (bd.land.kind === 'expend') {
+        d = vG.clone();
+      } else {
+        const coastStart = hasBB ? bd.bbEnd : (flipStart + flipDur);
+        const entryTarget = bd.entryStart != null ? bd.entryStart : Math.max(coastStart + 40, (bd.lbStart || bd.landT) - 60);
+        // After boostback (or ASDS flip), smoothly pitch across space coast into the retrograde entry attitude
+        const toRetro = smooth((simT - coastStart) / Math.max(20, entryTarget - coastStart));
+        let ang = angFlip + (angRetro - angFlip) * toRetro;
+        // During the landing burn itself, straighten smoothly to vertical (PI/2) ~3 s before touchdown
+        const lbS = bd.lbStart != null ? bd.lbStart : (bd.landT - 25);
+        const upright = smooth((simT - lbS) / Math.max(6, bd.landT - lbS - 3));
+        ang = ang + (Math.PI / 2 - ang) * upright;
+        d = fwd.clone().multiplyScalar(Math.cos(ang)).addScaledVector(up, Math.sin(ang)).normalize();
+      }
       // still moving sideways after separation: keep the lateral offset (Falcon Heavy's two side boosters)
       const away = clamp01((simT - bd.sep) / 40);
       const lat = bd.offset.clone().multiplyScalar(sc * (1 - away)).applyQuaternion(qStack);
