@@ -67,6 +67,11 @@
   .gauge b.long { font-size: 13px; }
   #eng-svg .e { fill: rgba(255, 255, 255, 0.07); stroke: rgba(255, 255, 255, 0.35); stroke-width: 0.8; transition: fill 0.15s; }
   #eng-svg .e.on { fill: #f7f8fa; stroke: #fff; }
+  #eng-svg .eng-inner { fill: none; stroke: rgba(255, 255, 255, 0.24); stroke-width: 0.85; }
+  #eng-svg .eng-arc { fill: none; stroke: rgba(255, 255, 255, 0.16); stroke-width: 3.2; stroke-linecap: butt; stroke-dasharray: 207.3 276.5; transform: rotate(135deg); transform-origin: 50px 50px; transition: stroke 0.2s; }
+  #eng-svg .eng-tick { stroke: rgba(255, 255, 255, 0.22); stroke-width: 2.2; stroke-linecap: butt; transition: stroke 0.2s; }
+  #eng-svg.firing .eng-arc { stroke: #f7f8fa; }
+  #eng-svg.firing .eng-tick { stroke: #f7f8fa; }
 
   #events { top: 16px; left: 16px; width: 300px; max-height: calc(100vh - 170px); overflow: auto; padding: 10px; scrollbar-width: thin; }
   #events h3 { margin: 4px 8px 8px; font-size: 13px; color: var(--muted); font-weight: 500; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -207,7 +212,7 @@
     <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="gtrack" cx="50" cy="50" r="44"/><circle class="gfill" id="spd-arc" cx="50" cy="50" r="44"/></svg><div class="gtxt"><span class="glbl" id="spd-l"></span><b id="spd">0</b><span class="gunit" id="spd-u"></span></div></div>
     <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="gtrack" cx="50" cy="50" r="44"/><circle class="gfill" id="alt-arc" cx="50" cy="50" r="44"/></svg><div class="gtxt"><span class="glbl" id="alt-l"></span><b id="alt">0</b><span class="gunit" id="alt-u"></span></div></div>
     <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="gtrack" cx="50" cy="50" r="44"/><circle class="gfill" id="g-arc" cx="50" cy="50" r="44"/></svg><div class="gtxt"><span class="glbl" id="g-l"></span><b id="gval">0.0</b><span class="gunit">G</span></div></div>
-    <div class="gauge eng"><svg viewBox="0 0 100 100" id="eng-svg" aria-hidden="true"><circle class="gtrack" cx="50" cy="50" r="44"/></svg></div>
+    <div class="gauge eng"><svg viewBox="0 0 100 100" id="eng-svg" aria-hidden="true"><circle class="eng-arc" cx="50" cy="50" r="44"/><line class="eng-tick" x1="18.0" y1="82.0" x2="21.7" y2="78.3"/><line class="eng-tick" x1="82.0" y1="82.0" x2="78.3" y2="78.3"/><circle class="eng-inner" cx="50" cy="50" r="38.5"/></svg></div>
   </div>
   <button type="button" id="hud-fold"></button>
 </div>
@@ -3025,7 +3030,7 @@ const ENG = (() => {
   return {
     sh: ring(3, 6.5, 4.4).concat(ring(10, 18, 4.4), ring(20, 31, 4.2, Math.PI / 20)),   // Super Heavy: 3 + 10 + 20
     ss: ring(3, 9, 6.2).concat(ring(3, 27, 10.5, Math.PI / 3)),                    // Starship: 3 sea-level + 3 vacuum
-    f9: [[50, 50, 9]].concat(ring(8, 25, 9)),                                     // Falcon 9: the octaweb
+    f9: [[50, 50, 6.8]].concat(ring(8, 25.5, 6.8, Math.PI / 8)),                    // Falcon 9: the octaweb (22.5° offset, matching SpaceX HUD)
     mvac: [[50, 50, 22]],                                                         // a second stage's one vacuum engine
   };
 })();
@@ -3161,6 +3166,7 @@ let engKey = '';
 function drawEngines(st) {
   const key = st.lay + ':' + st.on.join(','); if (key === engKey) return; engKey = key;
   const svg = $('eng-svg'), on = new Set(st.on), ns = 'http://www.w3.org/2000/svg';
+  svg.classList.toggle('firing', st.on.length > 0);
   svg.querySelectorAll('.e').forEach(n => n.remove());
   ENG[st.lay].forEach(([x, y, r], i) => { const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', x); c.setAttribute('cy', y); c.setAttribute('r', r); c.setAttribute('class', on.has(i) ? 'e on' : 'e'); svg.appendChild(c); });
 }
