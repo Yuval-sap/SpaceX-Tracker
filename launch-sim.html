@@ -240,6 +240,7 @@
     <button type="button" data-cam="booster"></button>
     <button type="button" data-cam="earth"></button>
     <button type="button" id="ev-toggle"></button>
+    <button type="button" id="snd" aria-label="Sound" title="Sound">🔇</button>
     <button type="button" id="cine" aria-label="">🎬</button>
   </div>
   <div id="mbar"><button type="button" class="mchip" id="m-speed"></button><button type="button" class="mchip" id="m-cam"></button><button type="button" class="mchip" id="m-more" aria-label="…">⋯</button></div>
@@ -286,6 +287,10 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 // ================================================================ language, units, embed
 // Embedded in the site (same-origin iframe): language and units follow the parent page live, the launch comes
@@ -1028,6 +1033,16 @@ container.appendChild(labels.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.00001, 2000);
+// Subtle cinematic bloom (flames, glowing MVac bell, re-entry plasma) with graceful fallback to direct render
+let composer = null, bloomPass = null;
+try {
+  const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.30, 0.42, 0.86);
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+} catch (e) { composer = null; }
 // "Up" on the screen is away from the Earth at whatever the camera follows (north, in the whole-Earth view), so the
 // horizon lies level and a rocket leaving its pad climbs up the screen. OrbitControls takes its axis from camera.up
 // only when it is made, so it is remade when that direction has turned (never in the middle of a drag).
@@ -1351,46 +1366,74 @@ const matBlack = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.
 const matSteel = new THREE.MeshStandardMaterial({ color: 0xc7ccd3, metalness: 0.85, roughness: 0.32, emissive: 0x20262e, emissiveIntensity: 0.5 });
 const cyl = (r, len, mat, y) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r * VS, r * VS, len * VS, 32), mat); m.position.y = y * VS + len * VS / 2; return m; };
 function makePlume(len, rad, color) {
-  // as wide as the engines at the nozzles (not a point), narrowing down its length; in vacuum 'spread' opens its far end
-  const geo = new THREE.CylinderGeometry(rad * 0.5, rad * 0.32, len, 32, 1, true); geo.translate(0, -len / 2, 0);
+  // 24 vertical segments so the plume curves into a real underexpanded bell/fan in thin air & vacuum (not a rigid cone)
+  const geo = new THREE.CylinderGeometry(rad * 0.5, rad * 0.34, len, 32, 24, true); geo.translate(0, -len / 2, 0);
   const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     uniforms: { time: { value: 0 }, color: { value: new THREE.Color(color) }, spread: { value: 1 }, len: { value: 1 }, diamonds: { value: 0 }, vac: { value: 0 }, nearFade: { value: 0 } },
-    vertexShader: `varying vec2 vUv; varying vec3 vNv; varying vec3 vVv; varying float vDepth; uniform float spread; uniform float len;
+    vertexShader: `varying vec2 vUv; varying vec3 vNv; varying vec3 vVv; varying float vDepth; uniform float spread; uniform float len; uniform float vac;
 #include <common>
 #include <logdepthbuf_pars_vertex>
-    void main(){ vUv = uv; vec3 p = position; p.xz *= mix(spread, 1.0, uv.y); p.y *= len; vec4 mv = modelViewMatrix * vec4(p,1.0); vNv = normalize(normalMatrix * normal); vVv = normalize(-mv.xyz); vDepth = -mv.z; gl_Position = projectionMatrix * mv;
+    void main(){
+      vUv = uv;
+      float down = 1.0 - uv.y;
+      // Sea level: tight jet; thin air & vacuum: parabolic bell expansion right out of the nozzle
+      float bell = pow(max(down, 0.0001), mix(1.0, 0.52, vac));
+      vec3 p = position;
+      p.xz *= mix(1.0, spread, bell);
+      p.y *= len;
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      vNv = normalize(normalMatrix * normal);
+      vVv = normalize(-mv.xyz);
+      vDepth = -mv.z;
+      gl_Position = projectionMatrix * mv;
 #include <logdepthbuf_vertex>
     }`,
     fragmentShader: `uniform float time; uniform vec3 color; uniform float diamonds; uniform float vac; uniform float nearFade; varying vec2 vUv; varying vec3 vNv; varying vec3 vVv; varying float vDepth;
+#include <common>
 #include <logdepthbuf_pars_fragment>
+    float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vnoise(vec2 p){
+      vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
     void main(){
 #include <logdepthbuf_fragment>
-      float a = pow(vUv.y, 1.4);
-      // turbulence: soft noise running down the flame, so it flickers and its edge is ragged rather than a clean cone
-      float n1 = fract(sin(dot(floor(vec2(vUv.x * 24.0, vUv.y * 14.0 - time * 18.0)), vec2(12.9898, 78.233))) * 43758.5453);
-      float n2 = fract(sin(dot(floor(vec2(vUv.x * 9.0, vUv.y * 6.0 - time * 9.0)), vec2(39.346, 11.135))) * 43758.5453);
-      float f = 0.78 + 0.14 * n1 + 0.12 * n2 + 0.06 * sin(time * 47.0 + vUv.y * 31.0);
-      float core = pow(abs(dot(normalize(vNv), normalize(vVv))), 1.8);
-      // white-hot at the nozzles, yellow, then the flame's own colour, reddening at its tail
       float down = 1.0 - vUv.y;
-      vec3 c = mix(vec3(1.0, 0.98, 0.92), vec3(1.0, 0.86, 0.5), smoothstep(0.0, 0.22, down));
-      c = mix(c, color, smoothstep(0.18, 0.6, down)); c = mix(c, color * vec3(1.0, 0.55, 0.4), smoothstep(0.65, 1.0, down) * (1.0 - vac));
-      // shock diamonds: bright knots one after another behind the nozzle, while the air presses the flame in
-      float k = (1.0 - vUv.y) * 9.0, dm = diamonds * exp(-pow((fract(k) - 0.5) * 5.0, 2.0)) * smoothstep(0.45, 0.92, vUv.y) * core;
-      c += vec3(1.0, 0.92, 0.75) * dm * 1.4;
-      gl_FragColor = vec4(c * (0.6 + 0.8 * core) * (1.0 - 0.5 * vac), (a * f * core * 0.95 + dm * 0.6) * (1.0 - 0.86 * vac) * smoothstep(nearFade * 0.6, nearFade * 2.5, vDepth)); }` });
+      // Smooth flowing gas turbulence (no blocky pixel grid)
+      float n1 = vnoise(vec2(vUv.x * 16.0, vUv.y * 9.0 - time * 15.0));
+      float n2 = vnoise(vec2(vUv.x * 7.0 + 3.1, vUv.y * 4.5 - time * 8.5));
+      float f = 0.78 + 0.16 * n1 + 0.12 * n2;
+      float core = pow(abs(dot(normalize(vNv), normalize(vVv))), mix(1.75, 1.15, vac));
+      // Soft taper at both nozzle lip and tail so no sharp geometric edge ever appears
+      float tailFade = pow(vUv.y, mix(1.35, 2.1, vac)) * smoothstep(0.0, mix(0.08, 0.25, vac), vUv.y);
+      // Atmosphere: blinding white throat -> gold -> fuel color -> deep red tail
+      vec3 cAtm = mix(vec3(1.0, 0.98, 0.93), vec3(1.0, 0.86, 0.52), smoothstep(0.0, 0.22, down));
+      cAtm = mix(cAtm, color, smoothstep(0.18, 0.58, down));
+      cAtm = mix(cAtm, color * vec3(1.0, 0.55, 0.42), smoothstep(0.65, 1.0, down));
+      // Vacuum: gossamer pale blue-violet-white expanding gas fan (no orange soot core)
+      vec3 cVac = mix(vec3(0.92, 0.96, 1.0), mix(vec3(0.55, 0.76, 1.0), color, 0.35), smoothstep(0.0, 0.45, down));
+      vec3 c = mix(cAtm, cVac, vac);
+      // Crisp Mach shock diamonds in dense lower atmosphere
+      float k = down * 9.0, dm = diamonds * exp(-pow((fract(k) - 0.5) * 5.2, 2.0)) * smoothstep(0.42, 0.94, vUv.y) * core;
+      c += vec3(1.0, 0.94, 0.82) * dm * 1.45;
+      float alpha = (tailFade * f * core * 0.95 + dm * 0.62) * (1.0 - 0.80 * vac) * smoothstep(nearFade * 0.6, nearFade * 2.5, vDepth);
+      gl_FragColor = vec4(c * (0.62 + 0.82 * core) * (1.0 - 0.42 * vac), alpha);
+    }` });
   const m = new THREE.Mesh(geo, mat);
-  // the glow round the flame: a wider, shorter, soft sheath of the same colour (its settings shared with the core's)
-  const sheathGeo = new THREE.CylinderGeometry(rad * 0.85, rad * 0.55, len * 0.8, 32, 1, true); sheathGeo.translate(0, -len * 0.4, 0);
+  // Outer soft glow sheath with the same curved bell profile
+  const sheathGeo = new THREE.CylinderGeometry(rad * 0.85, rad * 0.55, len * 0.82, 32, 20, true); sheathGeo.translate(0, -len * 0.41, 0);
   const sheath = new THREE.Mesh(sheathGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: mat.uniforms,
     vertexShader: mat.vertexShader,
     fragmentShader: `uniform float time; uniform vec3 color; uniform float vac; uniform float nearFade; varying vec2 vUv; varying vec3 vNv; varying vec3 vVv; varying float vDepth;
+#include <common>
 #include <logdepthbuf_pars_fragment>
     void main(){
 #include <logdepthbuf_fragment>
-      float rim = 1.0 - pow(abs(dot(normalize(vNv), normalize(vVv))), 0.6);
-      float a = pow(vUv.y, 2.2) * (1.0 - rim) * (0.85 + 0.15 * sin(time * 23.0 + vUv.y * 17.0));
-      gl_FragColor = vec4(mix(vec3(1.0, 0.7, 0.35), color, 0.4), a * 0.22 * (1.0 - 0.9 * vac) * smoothstep(nearFade * 0.6, nearFade * 2.5, vDepth)); }` }));
+      float rim = 1.0 - pow(abs(dot(normalize(vNv), normalize(vVv))), 0.65);
+      float a = pow(vUv.y, mix(2.0, 2.6, vac)) * smoothstep(0.0, 0.2, vUv.y) * (1.0 - rim) * (0.88 + 0.12 * sin(time * 21.0 + vUv.y * 15.0));
+      vec3 sc = mix(mix(vec3(1.0, 0.72, 0.38), color, 0.45), vec3(0.58, 0.78, 1.0), vac);
+      gl_FragColor = vec4(sc, a * 0.24 * (1.0 - 0.78 * vac) * smoothstep(nearFade * 0.6, nearFade * 2.5, vDepth));
+    }` }));
   sheath.renderOrder = 1; m.add(sheath);
   return m;
 }
@@ -1637,7 +1680,40 @@ function falconCore(nose, side = 0) {
     fh.add(fin); piv.add(fh); fins.push(fh);
   }
   const heat = heatSprite(2, 0, 26); g.add(heat);
-  g.userData = { legs, fins, heat, plume: plumeOn(g, 80, 4, 0xff8a3d) };
+  // Cold-gas nitrogen RCS jets mounted on the two interstage thruster pods (visible during flip & pre-entry alignment)
+  const rcsJets = [];
+  if (!nose) {
+    const rcsGeo = new THREE.ConeGeometry(1.15 * VS, 7.5 * VS, 16, 1, true);
+    rcsGeo.translate(0, 3.75 * VS, 0);
+    const rcsMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      uniforms: { op: { value: 0 } },
+      vertexShader: `varying vec2 vUv;
+#include <common>
+#include <logdepthbuf_pars_vertex>
+      void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+#include <logdepthbuf_vertex>
+      }`,
+      fragmentShader: `uniform float op; varying vec2 vUv;
+#include <common>
+#include <logdepthbuf_pars_fragment>
+      void main(){
+#include <logdepthbuf_fragment>
+        float a = pow(1.0 - vUv.y, 1.6) * smoothstep(0.0, 0.12, vUv.y) * op;
+        gl_FragColor = vec4(0.88, 0.94, 1.0, a * 0.55);
+      }`,
+    });
+    for (const sgn of [1, -1]) {
+      const j = new THREE.Mesh(rcsGeo, rcsMat);
+      j.position.set(0, 46.9 * VS, sgn * 2.0 * VS);
+      j.rotation.x = sgn * Math.PI / 2;
+      j.visible = false;
+      g.add(j);
+      rcsJets.push(j);
+    }
+    rcsJets.mat = rcsMat;
+  }
+  g.userData = { legs, fins, heat, rcsJets, plume: plumeOn(g, 80, 4, 0xff8a3d) };
   return g;
 }
 // a rideshare's deployments: every "... deploys" line of the second stage in SpaceX's timeline, in time order
@@ -1648,10 +1724,43 @@ function falconUpper() {
   g.add(latheF([[1.83, 0], [1.55, -0.05], [0.6, -0.15]], m.white, 48));                        // the aft dome's skirt
   g.add(latheF([[1.845, 11.9], [1.845, 12.6]], m.inter, 48));                                    // the forward band
   // the Merlin Vacuum: the dark regeneratively cooled section, then the lighter niobium extension to its 3.3 m exit
+  // (cloned material so the niobium bell glows cherry-red -> bright orange-red during burns and cools after cutoff)
+  const mvacMat = m.mvacExt.clone();
+  mvacMat.emissive = new THREE.Color(0xff3d0a);
+  mvacMat.emissiveIntensity = 0;
+  ud.mvacMat = mvacMat;
   { const pts = []; for (let i = 0; i <= 10; i++) { const t = i / 10; pts.push([0.22 + 0.33 * Math.pow(t, 0.7), 0.1 - 1.0 * t]); } g.add(latheF(pts, m.mvacDark, 36));
-    const ext = []; for (let i = 0; i <= 14; i++) { const t = i / 14; ext.push([0.55 + 1.1 * Math.pow(t, 0.8), -0.9 - 2.3 * t]); } g.add(latheF(ext, m.mvacExt, 48));
+    const ext = []; for (let i = 0; i <= 14; i++) { const t = i / 14; ext.push([0.55 + 1.1 * Math.pow(t, 0.8), -0.9 - 2.3 * t]); } g.add(latheF(ext, mvacMat, 48));
     for (const t of [0.25, 0.55, 0.85]) { const r = 0.55 + 1.1 * Math.pow(t, 0.8) + 0.02, y = -0.9 - 2.3 * t; g.add(latheF([[r, y - 0.04], [r + 0.04, y], [r, y + 0.04]], m.mvacDark, 48)); }
     g.add(latheF([[0.24, 0.1], [0.3, 0.45], [0.18, 0.75]], m.chamber, 20)); }
+  // Transonic Max-Q condensation vapor cone around the upper stage / fairing base (visible around Mach 0.95-1.15)
+  { const vcGeo = new THREE.ConeGeometry(8.5 * VS, 11.5 * VS, 36, 1, true);
+    vcGeo.translate(0, -5.75 * VS, 0);
+    const vcMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { op: { value: 0 }, time: { value: 0 } },
+      vertexShader: `varying vec2 vUv;
+#include <common>
+#include <logdepthbuf_pars_vertex>
+      void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+#include <logdepthbuf_vertex>
+      }`,
+      fragmentShader: `uniform float op; uniform float time; varying vec2 vUv;
+#include <common>
+#include <logdepthbuf_pars_fragment>
+      void main(){
+#include <logdepthbuf_fragment>
+        float n = 0.82 + 0.18 * sin(vUv.x * 38.0 + time * 11.0) * sin(vUv.y * 19.0 - time * 16.0);
+        float edge = smoothstep(0.0, 0.42, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
+        gl_FragColor = vec4(0.95, 0.97, 1.0, edge * n * op * 0.42);
+      }`,
+    });
+    const vc = new THREE.Mesh(vcGeo, vcMat);
+    vc.position.y = 14.5 * VS;
+    vc.visible = false;
+    g.add(vc);
+    ud.vaporCone = vc;
+  }
   if (isDragon) {
     const cap = new THREE.Group();
     cap.add(latheF([[1.83, 12.6], [1.86, 12.75], [1.86, 13.0]], m.black, 48));                   // the adapter ring
@@ -1842,7 +1951,7 @@ function superHeavy() {
   for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2; bells.push([Math.sin(a) * 3.75, Math.cos(a) * 3.75, 0.55, 1.6]); }
   raptorBells(g, bells, 0.6);
   const heat = heatSprite(3, 0, 60); g.add(heat);
-  g.userData = { legs: [], fins: [], heat, plume: plumeOn(g, 140, 9, 0xff9a4a) };
+  g.userData = { legs: [], fins: [], heat, plume: plumeOn(g, 140, 9, 0x9e8cff) };
   return g;
 }
 function ship() {
@@ -2038,9 +2147,9 @@ function superHeavy3d() {
   // a jet from each of the 33 Raptors' own nozzles (the 3D page's engines, in the engine diagram's order: the middle 3,
   // the 10 around them, the outer 20), lit as the diagram lights them; the one big merged flame only while all 33 burn
   const plumes = SSM.engines.filter(en => en.stage === 'b-raptors').map(en => {
-    const pl = plumeOn(g, 45, SSM.RSL.rE, 0xff9a4a); pl.position.set(en.x * VS, (en.y + SSM.RSL.yE) * VS, en.z * VS); return pl;
+    const pl = plumeOn(g, 45, SSM.RSL.rE, 0x9e8cff); pl.position.set(en.x * VS, (en.y + SSM.RSL.yE) * VS, en.z * VS); return pl;
   });
-  g.userData = { legs: [], fins: [], heat, plume: plumeOn(g, 140, 9, 0xff9a4a), plumes };
+  g.userData = { legs: [], fins: [], heat, plume: plumeOn(g, 140, 9, 0x9e8cff), plumes };
   return g;
 }
 // caught, the ship hangs just under its forward flaps (their lowest point resting above the arms' top)
@@ -3759,7 +3868,10 @@ function frame() {
     pl.material.uniforms.vac.value = smooth((bAlt - 30) / 50) * (simT >= bd.sep ? 0.55 : 1);
     // near the ground the flame is only as long as the room under the engines (the models are enlarged, the altitude is not)
     const onStack = simT < bd.sep, room = (bAlt * SCALE + (onStack ? 0 : hangNow)) / ((VEH === 'ss' ? 140 : 80) * VS * sc);
-    pl.material.uniforms.len.value = Math.min(1 - 0.35 * clamp01(bAlt / 60), onStack ? 0.2 + room : Math.max(0.06, room));
+    // Max-Q throttle-down visibly softens the Stage 1 plume around 6-15 km, then throttles back up
+    const mqDip = onStack ? 1 - (1 - PHYS.s1.mq) * smooth((bAlt - 5) / 2.5) * (1 - smooth((bAlt - 14) / 3)) : 1;
+    pl.material.uniforms.spread.value = (1 + Math.min(4, bAlt / 18)) * (0.9 + 0.1 * mqDip);
+    pl.material.uniforms.len.value = Math.min(1 - 0.35 * clamp01(bAlt / 60), onStack ? 0.2 + room : Math.max(0.06, room)) * (0.72 + 0.28 * mqDip);
     if (jets) jets.forEach((j, i) => {                                // (each engine's own jet, by the same schedule as the diagram)
       const u = j.material.uniforms, roomJ = room * 140 / 45, vac = smooth((bAlt - 30) / 50);
       j.visible = onE.includes(i);
@@ -3767,9 +3879,26 @@ function frame() {
       u.diamonds.value = 1 - smooth(bAlt / 14); u.vac.value = 0.6 * vac;
       u.len.value = Math.min(1 - 0.25 * vac, onStack ? 0.2 + roomJ : Math.max(0.06, roomJ));
     });
-    const ud = bd.obj.userData, legA = bd.land.kind === 'expend' ? 0 : 2.0 * smooth((simT - (bd.landT - 10)) / 5), finA = Math.PI / 2 * smooth((simT - bd.sep - 8) / 5);
+    // Realistic Falcon 9 leg deployment (~5.2 s before touchdown, locking ~1.4 s out) + aerodynamic grid-fin steering
+    const ud = bd.obj.userData, legA = bd.land.kind === 'expend' ? 0 : 2.0 * smooth((simT - (bd.landT - 5.2)) / 3.8), finA = Math.PI / 2 * smooth((simT - bd.sep - 8) / 5);
     ud.legs.forEach(l => { l.rotation.x = legA; });
-    ud.fins.forEach(f => { f.rotation.x = finA; });
+    const aeroSteer = simT > bd.sep + 13 && simT < bd.landT - 2 && bAlt < 70 ? smooth((70 - bAlt) / 25) * (1 - smooth((simT - (bd.landT - 7)) / 4.5)) * smooth((simT - (bd.sep + 13)) / 4) : 0;
+    ud.fins.forEach((f, idx) => {
+      f.rotation.x = finA;
+      if (f.children[0]) f.children[0].rotation.y = aeroSteer * (0.18 * Math.sin(simT * 0.9 + idx * 1.57) + 0.09 * Math.sin(simT * 2.3 + idx));
+    });
+    // Cold-gas nitrogen RCS pulses on Falcon 9 interstage during flip initiation, flip damping, and pre-entry alignment
+    if (ud.rcsJets && ud.rcsJets.length) {
+      const fStart = bd.sep + 2.5, hBB = bd.bbStart != null && bd.bbEnd != null;
+      const fDur = hBB ? Math.min(20, Math.max(8, bd.bbStart - fStart)) : 26;
+      const rcsStart = simT >= fStart && simT <= fStart + 4.8;
+      const rcsStop = simT >= fStart + fDur - 3.5 && simT <= fStart + fDur + 1.5;
+      const rcsAlign = bd.entryStart != null && simT >= bd.entryStart - 15 && simT <= bd.entryStart - 3;
+      const rcsOn = bd.land.kind !== 'expend' && simT > bd.sep && (rcsStart || rcsStop || rcsAlign);
+      const pulse = rcsOn ? (0.45 + 0.55 * Math.sin(ptime * 15)) : 0;
+      ud.rcsJets.mat.uniforms.op.value = pulse;
+      ud.rcsJets.forEach((j, ji) => { j.visible = rcsOn && (rcsAlign || (rcsStart ? ji === 0 : ji === 1)); });
+    }
     const hw = bd.heatWin, heat = hw && simT > hw[0] && simT < hw[1] ? Math.sin(Math.PI * (simT - hw[0]) / (hw[1] - hw[0])) * (VEH === 'ss' ? 0.8 : 0.6) : 0;
     setHeat(ud.heat, heat);
     bd.glow.position.copy(p); bd.glow.visible = separated && !gone && simT >= bd.sep && !ground;
@@ -3806,10 +3935,49 @@ function frame() {
     padStruct.userData.arms.forEach((a, i) => { a.rotation.y = (i ? -1 : 1) * (0.55 - 0.577 * close); });   // (closed hard against the hull: an arm's inner face on the 4.5 m radius)
   }
   updatePuffs(simT);
+  // Dynamic warm flame light: illuminates the pad at liftoff AND the booster hull/legs/pad during Entry & Landing Burns
   { const b0 = boosterDefs.find(b => b.who !== 'side') || boosterDefs[0], p0 = b0.at(simT), alt0 = p0.length() / SCALE - RE;
-    const on = simT >= 0 && simT < Math.min(meco, 60) && alt0 < 4;
-    flameLight.visible = on; if (on) { flameLight.position.copy(p0); flameLight.distance = M(900); flameLight.intensity = (2.6 + 0.6 * Math.sin(ptime * 37) + 0.4 * Math.sin(ptime * 59)) * (1 - THREE.MathUtils.smoothstep(alt0, 1, 4)); } }
+    const liftoffOn = simT >= 0 && simT < Math.min(meco, 60) && alt0 < 4;
+    let litPos = p0, litInt = 0, litDist = M(900);
+    if (liftoffOn) {
+      litInt = (2.6 + 0.6 * Math.sin(ptime * 37) + 0.4 * Math.sin(ptime * 59)) * (1 - THREE.MathUtils.smoothstep(alt0, 1, 4));
+    } else {
+      for (const bd of boosterDefs) {
+        const bp = bd.at(simT), ba = bp.length() / SCALE - RE;
+        const bBurn = simT > bd.sep && ba < 65 && inBurn(bd.burns.slice(1), simT);
+        if (bBurn) {
+          litPos = bp;
+          litDist = M(ba < 6 ? 700 : 1200);
+          litInt = (1.9 + 0.45 * Math.sin(ptime * 41)) * (ba < 6 ? 1.15 : 0.75);
+          break;
+        }
+      }
+    }
+    flameLight.visible = litInt > 0.02;
+    if (flameLight.visible) { flameLight.position.copy(litPos); flameLight.distance = litDist; flameLight.intensity = litInt; } }
   updatePadClouds();
+  // MVac niobium nozzle thermal glow (heats cherry-red -> orange-red during Stage 2 burns, cools slowly after cutoff)
+  if (upper.userData.mvacMat) {
+    let heat = 0;
+    for (const [a, b] of S2_BURNS) {
+      if (b == null || simT < a) continue;
+      const h = simT <= b ? smooth((simT - a) / 45) : Math.max(0, 1 - (simT - b) / 95);
+      if (h > heat) heat = h;
+    }
+    upper.userData.mvacMat.emissiveIntensity = heat * 1.9;
+    upper.userData.mvacMat.emissive.setRGB(0.95, 0.14 + 0.22 * heat, 0.02);
+  }
+  // Transonic Max-Q condensation vapor cone (~Mach 0.92-1.18, altitude 6-13.5 km during ascent)
+  if (upper.userData.vaporCone) {
+    const vc = upper.userData.vaporCone;
+    const ascAltNow = pS2.length() / SCALE - RE;
+    const ascSpd = simT > 10 && simT < meco ? toFixed(s2At(simT + 0.5), simT + 0.5).distanceTo(toFixed(s2At(simT - 0.5), simT - 0.5)) / SCALE * 3600 : 0;
+    const mach = ascSpd / 1080; // ~1,080 km/h speed of sound around 9-11 km
+    const vcOp = (!separated && ascAltNow > 5.5 && ascAltNow < 14 && mach > 0.88 && mach < 1.24)
+      ? Math.sin(clamp01((mach - 0.88) / 0.36) * Math.PI) : 0;
+    vc.visible = vcOp > 0.02;
+    if (vc.visible) { vc.material.uniforms.op.value = vcOp; vc.material.uniforms.time.value = ptime; }
+  }
   { const a2 = pS2.length() / SCALE - RE, onIdx = upper.userData.plumes ? shipEngineState(simT).on : null;
     (upper.userData.plumes || [upper.userData.plume]).forEach((pl, i) => {
       const u = pl.material.uniforms;
@@ -3818,8 +3986,8 @@ function frame() {
       const vac = smooth((a2 - 30) / 50), one = pl.userData.perEngine;
       // one engine's own flame keeps to its own bell and stays visible in vacuum (as on SpaceX's footage of the engines
       // firing in space), so which of the six are burning reads as in the engine diagram
-      u.spread.value = VEH === 'ss' && simT > (A.s2.lbStart ?? Infinity) ? 1.2 : one ? 1 + 0.35 * vac : 2;
-      u.diamonds.value = 1 - smooth(a2 / 14); u.vac.value = one ? 0.6 * vac : vac; u.len.value = 1 - (one ? 0.25 : 0.45) * vac;
+      u.spread.value = VEH === 'ss' && simT > (A.s2.lbStart ?? Infinity) ? 1.2 : one ? 1 + 0.55 * vac : 1 + 3.2 * vac;
+      u.diamonds.value = 1 - smooth(a2 / 14); u.vac.value = one ? 0.65 * vac : vac; u.len.value = 1 - (one ? 0.25 : 0.35) * vac;
     }); }
   // the ship's reaction-control puffs while it coasts in space: each 2-minute stretch may have one (seven in ten do), at
   // a moment, from a port and for a second or two of its own - fixed by the clock, so the same after any jump in time
@@ -3985,14 +4153,73 @@ function frame() {
   }
   clearLabel(vehLabel, null, VEH === 'ss' ? 123 : 70); clearLabel(s2Label, upper, VEH === 'ss' ? 52 : 28);
   boosterDefs.forEach(bd => clearLabel(bd.label, bd.obj, VEH === 'ss' ? 71 : 47));
-  renderer.render(scene, camera);
+  updateSimAudio(altKm, showB && fb ? fb : null);
+  if (composer) composer.render(); else renderer.render(scene, camera);
   labels.render(scene, camera);
   renderPip(separated, radial);
   requestAnimationFrame(frame);
 }
+// Synthesized Web Audio: atmospheric engine roar (fades into vacuum silence above ~35 km) + RTLS double sonic boom
+const simAudio = { on: false, ctx: null, gain: null, filt: null, boomFired: new Set() };
+function initSimAudio() {
+  if (simAudio.ctx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  const ctx = new AC();
+  const len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), ch = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.04 * w) / 1.04; ch[i] = last * 3.5 + w * 0.18; }
+  const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+  const filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 260;
+  const gain = ctx.createGain(); gain.gain.value = 0;
+  src.connect(filt); filt.connect(gain); gain.connect(ctx.destination); src.start();
+  simAudio.ctx = ctx; simAudio.filt = filt; simAudio.gain = gain;
+}
+function triggerDoubleBoom() {
+  if (!simAudio.on || !simAudio.ctx) return;
+  const ctx = simAudio.ctx, now = ctx.currentTime;
+  [0, 0.17].forEach(off => {
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = 'triangle'; osc.frequency.setValueAtTime(75, now + off); osc.frequency.exponentialRampToValueAtTime(22, now + off + 0.22);
+    g.gain.setValueAtTime(0.001, now + off); g.gain.linearRampToValueAtTime(0.55, now + off + 0.012); g.gain.exponentialRampToValueAtTime(0.001, now + off + 0.28);
+    osc.connect(g); g.connect(ctx.destination); osc.start(now + off); osc.stop(now + off + 0.3);
+  });
+}
+function updateSimAudio(altKm, activeB) {
+  if (!simAudio.on || !simAudio.ctx || !simAudio.gain) return;
+  const now = simAudio.ctx.currentTime;
+  if (!playing || speedNow > 10 || simT < 0) { simAudio.gain.gain.setTargetAtTime(0, now, 0.08); return; }
+  const st = activeB ? engineState(activeB, simT) : simT < sepT ? engineState(boosterDefs[0], simT) : shipEngineState(simT);
+  const air = Math.exp(-Math.max(0, altKm) / 12);
+  const engFactor = st.on.length ? Math.min(1, 0.28 + 0.72 * (st.on.length / (VEH === 'ss' ? 33 : 9))) : 0;
+  const target = engFactor * air * 0.38;
+  simAudio.gain.gain.setTargetAtTime(target, now, 0.12);
+  simAudio.filt.frequency.setTargetAtTime(140 + 380 * air, now, 0.15);
+  // Double sonic boom as an RTLS/catch booster crosses ~3.2 km descending toward the pad
+  if (speedNow <= 4) {
+    boosterDefs.forEach(bd => {
+      if (bd.land.kind === 'expend' || bd.land.kind === 'asds') return;
+      const ba = bd.at(simT).length() / SCALE - RE;
+      if (simT > bd.sep + 60 && ba < 3.4 && ba > 1.8 && !simAudio.boomFired.has(bd.id)) {
+        simAudio.boomFired.add(bd.id);
+        triggerDoubleBoom();
+      } else if (simT < bd.sep) simAudio.boomFired.delete(bd.id);
+    });
+  }
+}
+const sndBtn = $('snd');
+if (sndBtn) sndBtn.onclick = () => {
+  simAudio.on = !simAudio.on;
+  if (simAudio.on) { initSimAudio(); if (simAudio.ctx && simAudio.ctx.state === 'suspended') simAudio.ctx.resume(); }
+  else if (simAudio.gain && simAudio.ctx) simAudio.gain.gain.setTargetAtTime(0, simAudio.ctx.currentTime, 0.05);
+  sndBtn.textContent = simAudio.on ? '🔊' : '🔇';
+  sndBtn.classList.toggle('on', simAudio.on);
+};
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight); labels.setSize(innerWidth, innerHeight);
+  if (composer) composer.setSize(innerWidth, innerHeight);
+  if (bloomPass) bloomPass.setSize(innerWidth, innerHeight);
   trail.material.uniforms.scale.value = innerHeight;
 });
 // follow the site's language / units live
