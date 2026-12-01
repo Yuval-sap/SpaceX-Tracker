@@ -258,7 +258,7 @@ document.getElementById('back').addEventListener('click', e => {
 
 // ---- the chart
 const row = document.getElementById('row'), chart = document.getElementById('chart'), axis = document.getElementById('axis');
-const MAXM = 130;   // the scale's top, in metres
+const MAXM = Math.ceil(Math.max(...VEHICLES.map(v => v.px / 12)) + 5);   // the scale's top, in metres
 VEHICLES.forEach((v, i) => {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'veh'; b.dataset.i = i;
   b.style.setProperty('--h', (v.px / 12).toFixed(3));   // the picture's height in metres (12 px per metre, a little room above the tip)
@@ -296,10 +296,10 @@ function fillInfo(i) {
   // launches (hops for the test vehicles), and in service or when it left it (its last flight)
   const st = STATS[v.id] || v;
   document.getElementById('m-ll').textContent = tr(v.hops ? 'hops' : 'launches');
-  document.getElementById('m-l').textContent = nf.format(v.hops || st.ok);
-  document.getElementById('m-ls').textContent = v.hops ? '' : tr('ofLaunches').replace('{n}', nf.format(st.total));
+  document.getElementById('m-l').textContent = v.future ? '—' : nf.format(v.hops || st.ok);
+  document.getElementById('m-ls').textContent = v.hops || v.future ? '' : tr('ofLaunches').replace('{n}', nf.format(st.total));
   document.getElementById('m-sl').textContent = tr(v.retired ? 'retired' : 'status');
-  document.getElementById('m-s').textContent = v.retired ? new Date(v.retired + 'T12:00:00Z').toLocaleDateString(LOCALES[lang] || 'en-US', { month: 'long', year: 'numeric' }) : tr('inService');
+  document.getElementById('m-s').textContent = v.retired ? new Date(v.retired + 'T12:00:00Z').toLocaleDateString(LOCALES[lang] || 'en-US', { month: 'long', year: 'numeric' }) : tr(v.future ? 'inDev' : 'inService');
   document.getElementById('m-ss').textContent = v.retired ? tr('lastFlight') : '';
   document.getElementById('m-p').textContent = v.pay ? mass(v.pay) : tr('payNone');
   {

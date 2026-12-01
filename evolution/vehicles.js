@@ -427,12 +427,12 @@ async function starshipModel(renderer, version) {
     const swap = (a, b) => { if (code.split(a).length !== 2) throw new Error('starship-3d.html changed: ' + a); code = code.replace(a, b); };
     swap('for (let i = 0; i < 3; i++) { const a = (i + 0.5) / 3 * TAU; sEngPos.push({ vac: true', 'for (let i = 0; i < 6; i++) { const a = (i + 0.5) / 6 * TAU; sEngPos.push({ vac: true');
     swap('if (sh > 0 && SHIP_NAMES[sh]) decal(', 'if (NO_SERIAL) {} else if (sh > 0 && SHIP_NAMES[sh]) decal(');
-    // the flaps longer in step with the ship (70 / 52.1): the aft ones up the hull from the same base, the forward ones
-    // up the nose from just above the tiled boxes beside the logo (their bottom edge stays square to the ship's axis)
-    const K = (70 / 52.1).toFixed(4), FFB = 3.0;
-    for (const side of ["FA1", "FA2"]) swap(`flap(sAft, ${side}, S0 + 0.1, 13.6, 7.4, 3.9,`, `flap(sAft, ${side}, S0 + 0.1, 13.6 * ${K}, 7.4 * ${K}, 3.9,`);
-    swap('const FF_Y = NOSE0 + 3.55, FF_TILT = Math.atan((noseR(3.55) - noseR(9.15)) / 5.6);', `const FF_Y = NOSE0 + ${FFB}, FF_TILT = Math.atan((noseR(${FFB}) - noseR(${FFB} + 5.6 * ${K})) / (5.6 * ${K}));`);
-    for (const side of ["FA1 + 0.3", "FA2 - 0.3"]) swap(`flap(sNose, ${side}, FF_Y, 5.6, 1.9, 2.6, FF_DROP, noseR(3.55) + 0.02,`, `flap(sNose, ${side}, FF_Y, 5.6 * ${K}, 1.9 * ${K}, 2.6, FF_DROP, noseR(${FFB}) + 0.02,`);
+    // Proportional flap scaling for V4's 70 m ship (same 9 m diameter & 12.2 m nose ogive):
+    // scale both height and span uniformly so flaps keep SpaceX's swept silhouette without looking skinny or overhanging the nose tip
+    const KA = 1.12, KF = 1.06, FFB = 3.4;
+    for (const side of ["FA1", "FA2"]) swap(`flap(sAft, ${side}, S0 + 0.1, 13.6, 7.4, 3.9,`, `flap(sAft, ${side}, S0 + 0.1, 13.6 * ${KA}, 7.4 * ${KA}, 3.9 * ${KA},`);
+    swap('const FF_Y = NOSE0 + 3.55, FF_TILT = Math.atan((noseR(3.55) - noseR(9.15)) / 5.6);', `const FF_Y = NOSE0 + ${FFB}, FF_TILT = Math.atan((noseR(${FFB}) - noseR(${FFB} + 5.6 * ${KF})) / (5.6 * ${KF}));`);
+    for (const side of ["FA1 + 0.3", "FA2 - 0.3"]) swap(`flap(sNose, ${side}, FF_Y, 5.6, 1.9, 2.6, FF_DROP, noseR(3.55) + 0.02,`, `flap(sNose, ${side}, FF_Y, 5.6 * ${KF}, 1.9 * ${KF}, 2.6 * ${KF}, FF_DROP, noseR(${FFB}) + 0.02,`);
   }
   const run = new Function('THREE', 'mergeGeometries', 'renderer', 'scene', 'isMobile', 'maxAniso', 'location', 'NO_SERIAL',
     code + '\nreturn { groups, parts, fluids, engines, deployer, R };');
@@ -457,21 +457,49 @@ function stretchShip(ship, yc, dy) {
     }
     const geo = o.geometry = o.geometry.clone(), P = geo.attributes.position, UV = geo.attributes.uv;
     toParent.copy(o.matrixWorld); inv.copy(toParent).invert();
-    // how the texture runs along the height here (v per metre), from the mesh's own lowest and highest points
-    let rate = 0;
-    if (UV) {
-      let lo = Infinity, hi = -Infinity, vlo = 0, vhi = 0;
-      for (let i = 0; i < P.count; i++) { p.fromBufferAttribute(P, i).applyMatrix4(toParent); if (p.y < lo) { lo = p.y; vlo = UV.getY(i); } if (p.y > hi) { hi = p.y; vhi = UV.getY(i); } }
-      if (hi - lo > 0.5) rate = (vhi - vlo) / (hi - lo);
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const hasAlphaMask = mats.some(mt => mt && mt.alphaMap);
+    // Compute mesh height bounds before stretching
+    let lo = Infinity, hi = -Infinity, vlo = 0, vhi = 0;
+    for (let i = 0; i < P.count; i++) {
+      p.fromBufferAttribute(P, i).applyMatrix4(toParent);
+      if (p.y < lo) { lo = p.y; if (UV) vlo = UV.getY(i); }
+      if (p.y > hi) { hi = p.y; if (UV) vhi = UV.getY(i); }
     }
+    const oldH = hi - lo;
+    const rate = UV && oldH > 0.5 && !hasAlphaMask ? (vhi - vlo) / oldH : 0;
     for (let i = 0; i < P.count; i++) {
       p.fromBufferAttribute(P, i).applyMatrix4(toParent);
       if (p.y <= yc) continue;
       p.y += dy; p.applyMatrix4(inv); P.setXYZ(i, p.x, p.y, p.z);
       if (rate) UV.setY(i, UV.getY(i) + rate * dy);
     }
-    P.needsUpdate = true; if (UV) UV.needsUpdate = true; geo.computeBoundingBox(); geo.computeBoundingSphere();
-    for (const mt of (Array.isArray(o.material) ? o.material : [o.material])) if (mt.map) { mt.map.wrapT = THREE.RepeatWrapping; mt.map.needsUpdate = true; }
+    P.needsUpdate = true; if (UV && rate) UV.needsUpdate = true; geo.computeBoundingBox(); geo.computeBoundingSphere();
+    if (hasAlphaMask && oldH > 0.5) {
+      // Never shift UV.y across a full-ship silhouette alphaMap (e.g. shieldTex mask, which holds the forward-flap
+      // tile tongue at v~0.8). Keep UV.y in the straight mid-body band and scale only the tiled maps' repeat.y instead.
+      const kScale = (oldH + dy) / oldH;
+      const cloneMat = mt => {
+        const cm = mt.clone();
+        for (const k of ['map', 'roughnessMap', 'bumpMap', 'normalMap', 'metalnessMap']) {
+          if (cm[k]) {
+            const ct = cm[k].clone();
+            ct.wrapT = THREE.RepeatWrapping;
+            ct.repeat.set(ct.repeat.x, ct.repeat.y * kScale);
+            ct.needsUpdate = true;
+            cm[k] = ct;
+          }
+        }
+        return cm;
+      };
+      o.material = Array.isArray(o.material) ? mats.map(cloneMat) : cloneMat(mats[0]);
+    } else {
+      for (const mt of mats) {
+        for (const k of ['map', 'roughnessMap', 'bumpMap', 'normalMap', 'metalnessMap']) {
+          if (mt[k]) { mt[k].wrapT = THREE.RepeatWrapping; mt[k].needsUpdate = true; }
+        }
+      }
+    }
   }
 }
 async function starship(renderer, M, version) {
