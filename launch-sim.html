@@ -2025,7 +2025,8 @@ function ssStage(which) {
   SSM.engines.forEach(en => drop.add(en.e));                     // (each engine's flame, glow and pick proxy; its metal is batched apart)
   if (SSM.deployer) SSM.deployer.sats.forEach(x => drop.add(x));
   const keepCar = SSM.deployer ? SSM.deployer.car : null;
-  const inCar = (o) => { for (let q = o; q; q = q.parent) if (q === keepCar) return true; return false; };
+  const keepDoor = SSM.deployer ? SSM.deployer.doorHolder : null;
+  const inKeep = (o) => { for (let q = o; q; q = q.parent) if (q === keepCar || q === keepDoor) return true; return false; };
   drop.forEach(o => { if (o.parent) o.parent.remove(o); });       // (whole, first: the satellite kept as the template keeps its parts)
   // (inside parts that show through the open ends stay: the ship's engines hang from its thrust structure under the aft
   // dome, inside the engine shield - without them they floated in an empty skirt; the booster's domes show below and
@@ -2035,13 +2036,13 @@ function ssStage(which) {
   body.traverse(o => {
     if (!o.isMesh) return;
     const mats = Array.isArray(o.material) ? o.material : [o.material];
-    if (inCar(o)) return;
+    if (inKeep(o)) return;
     if (mats.every(mt => mt.isShaderMaterial || mt.visible === false) || (mats.every(mt => innerMats.has(mt)) && !SEEN(o))) kill.push(o);
   });
   kill.forEach(o => { if (o.parent) o.parent.remove(o); });
   body.updateMatrixWorld(true);
   const inv = body.matrixWorld.clone().invert(), buckets = new Map();
-  body.traverse(o => { if (o.isMesh && !Array.isArray(o.material) && !inCar(o)) { if (!buckets.has(o.material)) buckets.set(o.material, []); buckets.get(o.material).push(o); } });
+  body.traverse(o => { if (o.isMesh && !Array.isArray(o.material) && !inKeep(o)) { if (!buckets.has(o.material)) buckets.set(o.material, []); buckets.get(o.material).push(o); } });
   for (const [mt, list] of buckets) {
     if (list.length < 2) continue;
     const geos = list.map(o => {
@@ -3552,6 +3553,7 @@ const DEPLOY_T = (upper.userData.sat3 || {}).t || [];
 function autoSpeed(t) {
   if (t < 0) return 2;
   if (LANDING_WINDOWS.some(([a, b]) => t >= a && t <= b)) return 1;
+  if (DEPLOY_T.length && ((t >= DEPLOY_T[0] - 19 && t <= DEPLOY_T[0] + 11) || (t >= DEPLOY_T[DEPLOY_T.length - 1] + 8 && t <= DEPLOY_T[DEPLOY_T.length - 1] + 23))) return 4;
   if (DEPLOY_T.some(x => t >= x - 1.5 && t <= x + 11)) return 4;
   let prev = -Infinity, next = Infinity;
   for (const x of EV_TIMES) { if (x <= t) prev = x; else { next = x; break; } }
@@ -3644,6 +3646,18 @@ function animatePayload() {
   if (ud.capsule) ud.capsule.position.y = Math.min(110, Math.max(0, simT - dep) * 0.8) * VS;
   if (ud.sat3) {
     const S = ud.sat3, y0 = ud.pezY, D = SSM.deployer, on = simT < S.end; S.grp.visible = on;
+    // Pez payload door opens realistically right before the first Starlink exits and seals shut right after the last clears
+    if (D && D.setDoor && S.N > 0) {
+      const dOpen0 = S.t[0] - 18, dOpen1 = S.t[0] - 5;
+      const dClose0 = S.t[S.N - 1] + 9, dClose1 = S.t[S.N - 1] + 22;
+      let doorOpen = 0;
+      if (simT >= dOpen0 && simT < dClose1) {
+        if (simT < dOpen1) doorOpen = (simT - dOpen0) / (dOpen1 - dOpen0);
+        else if (simT <= dClose0) doorOpen = 1;
+        else doorOpen = 1 - (simT - dClose0) / (dClose1 - dClose0);
+      }
+      D.setDoor(doorOpen);
+    }
     // each satellite's handling before its release (seconds, as on the 3D page): the carriage down, grab, lift
     const phase = (i) => { const down = 0.45 + (D.YC - D.ys[i]) * 0.11, a = S.t[i] - down, g0 = a - 0.35; return { d0: g0 - down, g0, a, t: S.t[i] }; };
     if (D && D.car) {

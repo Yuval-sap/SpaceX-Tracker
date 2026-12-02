@@ -1667,19 +1667,146 @@ let SLOT = null;
   shellOf(R, 'steelSlot', 'Payload bay');
   shellOf(R - 0.1, 'darkSlot', 'Payload bay liner');
   tileShell(sPay, y0, y1);
-  // a rounded frame tracing the slot's edge
-  const cx = HALF_S - CR, cy = HALF_Y - CR, rr = CR + 0.06, ring2d = [];
-  for (const [x, y, a0] of [[cx, cy, 0], [-cx, cy, Math.PI / 2], [-cx, -cy, Math.PI], [cx, -cy, 1.5 * Math.PI]])
-    for (let k = 0; k <= 10; k++) { const a = a0 + k / 10 * Math.PI / 2; ring2d.push([x + rr * Math.cos(a), y + rr * Math.sin(a)]); }
-  const pts = [];
-  ring2d.forEach((p0, i) => {
-    const p1 = ring2d[(i + 1) % ring2d.length], seg = Math.max(1, Math.ceil(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / 0.25));
-    for (let k = 0; k < seg; k++) {
-      const sx = lerp(p0[0], p1[0], k / seg), sy = lerp(p0[1], p1[1], k / seg), th = DC + sx / R;
-      pts.push(new V3(Math.sin(th) * (R + 0.03), YC + sy, Math.cos(th) * (R + 0.03)));
+  // Recessed Pez slot opening & internal plug door (matches Ship 42 close-up photography):
+  // The door does NOT sit flush with the outer skin — it seals from the INSIDE behind the ~12.5 cm recessed cutout wall.
+  // 1) Recessed cutout jamb/reveal wall (runs radially inward from outer hull R to inner seal plane R - 0.125)
+  //    plus a flat flush welded stainless doubler border around the cutout perimeter (no protruding round pipe).
+  const rSeal = R - 0.125;
+  {
+    const cx = HALF_S - CR, cy = HALF_Y - CR;
+    // Build a single unified stadium perimeter (sx, sy) with exact outward 2D unit normals (nx, ny)
+    const rimPts = [];
+    const corners = [[cx, cy, 0], [-cx, cy, Math.PI / 2], [-cx, -cy, Math.PI], [cx, -cy, 1.5 * Math.PI]];
+    const rc = CR + 0.005;
+    for (let c = 0; c < 4; c++) {
+      const [ox, oy, a0] = corners[c];
+      for (let k = 0; k < 14; k++) {
+        const a = a0 + (k / 14) * (Math.PI / 2), ca = Math.cos(a), sa = Math.sin(a);
+        rimPts.push([ox + rc * ca, oy + rc * sa, ca, sa]);
+      }
+      const [ox2, oy2, a2] = corners[(c + 1) % 4];
+      const aEnd = a0 + Math.PI / 2, ca = Math.cos(aEnd), sa = Math.sin(aEnd);
+      const xA = ox + rc * ca, yA = oy + rc * sa, xB = ox2 + rc * Math.cos(a2), yB = oy2 + rc * Math.sin(a2);
+      const seg = Math.max(1, Math.ceil(Math.hypot(xB - xA, yB - yA) / 0.22));
+      for (let k = 0; k < seg; k++) rimPts.push([lerp(xA, xB, k / seg), lerp(yA, yB, k / seg), ca, sa]);
     }
-  });
-  add(sPay, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 320, 0.07, 8, true), 's-payload', 'steel', 'Pez slot frame');
+    // Deep recessed cutout wall (jamb) from outer skin (R + 0.005) straight inward to internal door seal plane (rSeal)
+    const jPos = [], jUv = [], jIdx = [];
+    for (let k = 0; k <= rimPts.length; k++) {
+      const [sx, sy] = rimPts[k % rimPts.length], th = DC + sx / R;
+      const sn = Math.sin(th), cs = Math.cos(th);
+      jPos.push(sn * (R + 0.005), YC + sy, cs * (R + 0.005));
+      jPos.push(sn * (rSeal - 0.006), YC + sy, cs * (rSeal - 0.006));
+      jUv.push(k / rimPts.length, 0, k / rimPts.length, 1);
+    }
+    for (let k = 0; k < rimPts.length; k++) {
+      const p0 = k * 2, p1 = p0 + 2;
+      jIdx.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
+    }
+    const jg = new THREE.BufferGeometry();
+    jg.setAttribute('position', new THREE.Float32BufferAttribute(jPos, 3));
+    jg.setAttribute('uv', new THREE.Float32BufferAttribute(jUv, 2));
+    jg.setIndex(jIdx); jg.computeVertexNormals();
+    add(sPay, jg, 's-payload', 'finDark', 'Pez slot recessed frame');
+    // Subtle flat flush welded stainless doubler collar around the outer cutout edge (matches S42 welded flange)
+    const flangeW = 0.20, fPos = [], fUv = [], fIdx = [];
+    for (let k = 0; k <= rimPts.length; k++) {
+      const [sx, sy, nx, ny] = rimPts[k % rimPts.length];
+      for (const [px, py, rf] of [[sx, sy, R + 0.007], [sx + nx * flangeW, sy + ny * flangeW, R + 0.005]]) {
+        const th = DC + px / R;
+        fPos.push(Math.sin(th) * rf, YC + py, Math.cos(th) * rf);
+        fUv.push(th / TAU, (YC + py) / TEXM);
+      }
+    }
+    for (let k = 0; k < rimPts.length; k++) {
+      const p0 = k * 2, p1 = p0 + 2;
+      fIdx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1);
+    }
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
+    fg.setAttribute('uv', new THREE.Float32BufferAttribute(fUv, 2));
+    fg.setIndex(fIdx); fg.computeVertexNormals();
+    add(sPay, fg, 's-payload', 'steel', 'Pez slot doubler flange');
+  }
+  // 2) Internal curved stainless-steel Pez plug door:
+  // Sealed from the INSIDE at rSeal (R - 0.125, overlapping the cutout by +0.10 m on every side behind the hull wall).
+  // Opens via Starship's real two-stage plug-door mechanism — first tilting/retracting further inward off the inner
+  // seal, then sliding smoothly upward along internal upper-bay rails (reversing smoothly to reseal from inside).
+  const doorHolder = new THREE.Group(); doorHolder.rotation.y = DC - Math.PI / 2; sPay.add(doorHolder);
+  const doorGroup = new THREE.Group(); doorGroup.position.set(R, YC, 0); doorHolder.add(doorGroup);
+  {
+    const HS = HALF_S + 0.10, HY = HALF_Y + 0.10, CRD = CR + 0.08;
+    const rOut = rSeal, rIn = rSeal - 0.068;
+    const NX = 56, NY = 10;
+    const sVals = [], yMaxVals = [];
+    for (let i = 0; i <= NX; i++) {
+      const u = i / NX, s = -HS * Math.cos(u * Math.PI);   // clustered smoothly toward rounded ends
+      sVals.push(s);
+      const ax = Math.abs(s) - (HS - CRD);
+      yMaxVals.push(ax <= 0 ? HY : (HY - CRD) + Math.sqrt(Math.max(0, CRD * CRD - ax * ax)));
+    }
+    const buildFace = (rad, flip, kind) => {
+      const pos = [], uv = [], idx = [];
+      for (let i = 0; i <= NX; i++) {
+        const s = sVals[i], dTh = s / R, ym = yMaxVals[i];
+        for (let j = 0; j <= NY; j++) {
+          const dy = -ym + 2 * ym * (j / NY);
+          pos.push(rad * Math.cos(dTh) - R, dy, -rad * Math.sin(dTh));
+          uv.push((DC + dTh) / TAU, (YC + dy) / TEXM);
+        }
+      }
+      for (let i = 0; i < NX; i++) for (let j = 0; j < NY; j++) {
+        const p00 = i * (NY + 1) + j, p10 = p00 + (NY + 1), p01 = p00 + 1, p11 = p10 + 1;
+        if (!flip) idx.push(p00, p10, p01, p10, p11, p01);
+        else idx.push(p00, p01, p10, p10, p01, p11);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx); g.computeVertexNormals();
+      add(doorGroup, g, 's-payload', kind, 'Pez payload door');
+    };
+    buildFace(rOut, false, 'steelMatte'); // recessed internal stainless-steel door face (naturally shaded inside reveal)
+    buildFace(rIn, true, 'dark');         // inner dark structural backing panel
+    // Perimeter seal/edge joining outer & inner door faces
+    const rimLoop = [];
+    for (let i = 0; i <= NX; i++) rimLoop.push([sVals[i], yMaxVals[i]]);
+    for (let j = NY - 1; j >= 0; j--) rimLoop.push([sVals[NX], -yMaxVals[NX] + 2 * yMaxVals[NX] * (j / NY)]);
+    for (let i = NX - 1; i >= 0; i--) rimLoop.push([sVals[i], -yMaxVals[i]]);
+    for (let j = 1; j < NY; j++) rimLoop.push([sVals[0], -yMaxVals[0] + 2 * yMaxVals[0] * (j / NY)]);
+    const rPos = [], rUv = [], rIdx = [];
+    for (let k = 0; k <= rimLoop.length; k++) {
+      const [s, dy] = rimLoop[k % rimLoop.length], dTh = s / R;
+      rPos.push(rOut * Math.cos(dTh) - R, dy, -rOut * Math.sin(dTh));
+      rPos.push(rIn * Math.cos(dTh) - R, dy, -rIn * Math.sin(dTh));
+      rUv.push(k / rimLoop.length, 0, k / rimLoop.length, 1);
+    }
+    for (let k = 0; k < rimLoop.length; k++) {
+      const p0 = k * 2, p1 = p0 + 2;
+      rIdx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1);
+    }
+    const rgDoor = new THREE.BufferGeometry();
+    rgDoor.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+    rgDoor.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
+    rgDoor.setIndex(rIdx); rgDoor.computeVertexNormals();
+    add(doorGroup, rgDoor, 's-payload', 'finDark', 'Pez payload door seal');
+    // Internal door guide carriages & upper payload bay vertical guide rails (visible inside bay / section view)
+    for (const sz of [-1.75, 1.75]) {
+      const dTh = sz / R, cxI = (rIn - 0.08) * Math.cos(dTh) - R, czI = -(rIn - 0.08) * Math.sin(dTh);
+      const arm = add(doorGroup, new THREE.BoxGeometry(0.18, 0.78, 0.14), 's-payload', 'steelNC', 'Pez door actuator arm', { inner: true });
+      arm.position.set(cxI, 0, czI);
+      const rail = add(doorHolder, new THREE.BoxGeometry(0.11, 2.65, 0.12), 's-payload', 'engineDark', 'Pez door guide rail', { inner: true });
+      rail.position.set((rIn - 0.34) * Math.cos(dTh), YC + 0.78, -(rIn - 0.34) * Math.sin(dTh));
+    }
+  }
+  const setDoor = (open01) => {
+    const v = clamp(open01, 0, 1);
+    const p1 = sstep(clamp(v / 0.34, 0, 1));              // phase 1: unlatch & retract/tilt further inward off inner seal
+    const p2 = sstep(clamp((v - 0.30) / 0.70, 0, 1));     // phase 2: slide smoothly upward along internal bay rails
+    doorGroup.position.set(R - 0.26 * p1, YC + 0.04 * p1 + 1.44 * p2, 0);
+    doorGroup.rotation.z = -0.10 * p1 * (1 - 0.72 * p2);  // bottom tilts inward first, then levels along inner wall
+    if (deployer) deployer.doorOpen = v;
+  };
   const d0_ = d0;
   // Starlink V3 in its stowed, deploy configuration: a flat ~6 x 3.2 m bus (published envelope ~7 x 3.5 m), the solar
   // array folded flat on top, phased-array antenna panels underneath, gold MLI round the edges, a Hall thruster at the
@@ -1727,7 +1854,8 @@ let SLOT = null;
   const pusher = new THREE.Group(); car.add(pusher);
   cb(0.1, 0.42, 2.4, -3.12, 0, 0, 'steelNC', pusher);                     // pusher plate behind the satellite
   cb(0.9, 0.08, 0.08, railX + 0.35, 0, 0, 'engineDark', pusher);          // its push rod
-  deployer = { sats, ys, YC, RS, DC, N: SAT_N, car, pusher, clamps, t: 0 };
+  deployer = { sats, ys, YC, RS, DC, N: SAT_N, car, pusher, clamps, t: 0, door: doorGroup, doorHolder, doorOpen: 0, setDoor };
+  setDoor(0);
   buildDeploySchedule(deployer);
   placeDeploy(deployer, 0);
   for (const z of [-1.7, 1.7]) { const g = new THREE.BoxGeometry(0.16, d0 - y0 - 0.6, 0.16); const m = add(sPay, g, 's-payload', 'engineDark', 'Dispenser rail'); m.position.copy(dirA(DC, -1.2)).add(dirA(DC + Math.PI / 2, z)).setY((d0_ + y0) / 2 + 0.3); m.rotation.y = DC; }
@@ -3053,6 +3181,7 @@ document.getElementById('controls').addEventListener('click', e => {
   if (a === 'deploy') setDeploy(!deploying);
   if (a === 'reset') {
     setDeploy(false);
+    if (deployer && deployer.setDoor) deployer.setDoor(0);
     if (scaleMode) setScale(false);
     st.explodeT = st.sectionT = st.fireT = st.sepT = 0; fireTheme(false); autoSection = false; autoSep = false; paused = false; select(null);
     rolling = false; rollPending = 0; root.rotation.y = 0; syncCube(); document.querySelector('#nav [data-z="roll"]').classList.remove('on');
@@ -3304,7 +3433,18 @@ function tick() {
     }
   }
 
-  if (deployer && deploying && !paused) { deployer.t += adt; placeDeploy(deployer, deployer.t); }
+  if (deployer && !paused) {
+    const targetDoor = deploying ? 1 : 0;
+    if (deployer.doorOpen !== targetDoor) {
+      const step = adt / 2.6;
+      const next = deployer.doorOpen + Math.sign(targetDoor - deployer.doorOpen) * Math.min(Math.abs(targetDoor - deployer.doorOpen), step);
+      deployer.setDoor(next);
+    }
+    if (deploying && deployer.doorOpen >= 0.98) {
+      deployer.t += adt;
+      placeDeploy(deployer, deployer.t);
+    }
+  }
 
   // camera: fly-to animation, inertia, smooth zoom, idle turntable
   if (camAnim) {
@@ -3435,7 +3575,8 @@ if (location.hash.startsWith('#dbg=')) setTimeout(() => {
     camAnim = null; userMoved = true; autoSpin = false; scaleMoved = true; controls.target.copy(c); camera.position.copy(c).add(dir.multiplyScalar(dist || 12));
   }, 60);
   if (d.t) { t = d.t; timeU.value = t; }
-  if (d.dep !== undefined && deployer) { deployer.t = d.dep; placeDeploy(deployer, d.dep); }
+  if (d.dep !== undefined && deployer) { deployer.t = d.dep; placeDeploy(deployer, d.dep); if (deployer.setDoor) deployer.setDoor(d.dep > 0 ? 1 : 0); }
+  if (d.door !== undefined && deployer && deployer.setDoor) deployer.setDoor(d.door);
   if (d.zoom) setTimeout(() => { userInteracted(); zoomPt.copy(controls.target); zoomPending -= 0.4; }, d.zoom);
 }, 300);
 { const dv = defaultView(); camera.position.copy(dv.pos); controls.target.copy(dv.target); }
