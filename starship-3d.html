@@ -2068,58 +2068,134 @@ function flapShape(s, cr, ct, drop, corner = 0.9) {
 const hullRadiusAt = y => y > NOSE0 ? noseR(y - NOSE0) : R;
 function flap(group, a, y0, cr, ct, span, drop, rootR, tilt, label, kind = 'tileSolid', hingeR = 0.4, corner = 0.9) {
   const isFwd = group === sNose;
-  const gapOut = isFwd ? 0.22 : 0.34;
   const holder = new THREE.Group(); holder.rotation.y = a - Math.PI / 2; group.add(holder);
   const rg = new THREE.Group(); rg.userData.radial = 2.3; holder.add(rg); radialGroups.push(rg);
-  const inner = new THREE.Group(); inner.position.set(rootR + gapOut, y0, 0); inner.rotation.z = tilt; rg.add(inner);
-  const sh = flapShape(span, cr, ct, drop, corner);
-  // the flap's edge all the way round is a full rounded edge wrapped in heat shield (per photos), not a square cut:
-  // a deep bevel of many segments makes the rim half-round; the extrusion's side group (the rim) gets the tiles
-  const eg = new THREE.ExtrudeGeometry(sh, { depth: 0.14, bevelEnabled: true, bevelThickness: 0.15, bevelSize: 0.15, bevelSegments: 8, curveSegments: 16 });
-  eg.translate(0, 0, -0.07); if (kind === 'tileSolid') scaleUV(eg, 1 / tileTex.w, 1 / tileTex.h); else scaleUV(eg, 0.12, 0.12);
-  { // rim tiles at hull size: u along the outline (x + y works for every edge direction), v across the thickness (z)
-    const g1 = eg.groups.find(g => g.materialIndex === 1), P = eg.attributes.position, U = eg.attributes.uv;
-    // u = distance along the flap's outline (continuous round the corners), v = arc length round the half-round rim
-    const op = sh.getSpacedPoints(400), cum = [0];         // evenly spaced along the whole outline
-    for (let k = 1; k < op.length; k++) cum.push(cum[k - 1] + op[k].distanceTo(op[k - 1]));
-    const uAt = (x, y) => { let bi = 0, bd = 1e9; for (let k = 0; k < op.length; k++) { const d = (op[k].x - x) ** 2 + (op[k].y - y) ** 2; if (d < bd) { bd = d; bi = k; } } return cum[bi]; };
-    const per = cum[cum.length - 1] + op[op.length - 1].distanceTo(op[0]);
-    for (let t = g1.start; t < g1.start + g1.count; t += 3) {
-      const us = [t, t + 1, t + 2].map(i => uAt(P.getX(i), P.getY(i))), mx = Math.max(...us);
-      for (let k = 0; k < 3; k++) { let u = us[k]; if (mx - u > per / 2) u += per; U.setXY(t + k, u / tileTex.w, Math.asin(Math.max(-1, Math.min(1, P.getZ(t + k) / 0.22))) * 0.22 / tileTex.h); }
+  const sgn = Math.sin(a - WINDWARD) > 0 ? 1 : -1;
+  // Helper: build an extruded tiled/stainless airfoil panel with half-round tiled rim & split leeward steel / windward tiles
+  const buildFlapPanel = (sh, dep, bev) => {
+    const halfT = dep / 2 + bev;
+    const eg = new THREE.ExtrudeGeometry(sh, { depth: dep, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 8, curveSegments: 16 });
+    eg.translate(0, 0, -dep / 2); if (kind === 'tileSolid') scaleUV(eg, 1 / tileTex.w, 1 / tileTex.h); else scaleUV(eg, 0.12, 0.12);
+    { // rim tiles at hull size: u along the outline, v across the thickness (z)
+      const g1 = eg.groups.find(g => g.materialIndex === 1), P = eg.attributes.position, U = eg.attributes.uv;
+      const op = sh.getSpacedPoints(400), cum = [0];
+      for (let k = 1; k < op.length; k++) cum.push(cum[k - 1] + op[k].distanceTo(op[k - 1]));
+      const uAt = (x, y) => { let bi = 0, bd = 1e9; for (let k = 0; k < op.length; k++) { const d = (op[k].x - x) ** 2 + (op[k].y - y) ** 2; if (d < bd) { bd = d; bi = k; } } return cum[bi]; };
+      const per = cum[cum.length - 1] + op[op.length - 1].distanceTo(op[0]);
+      for (let t = g1.start; t < g1.start + g1.count; t += 3) {
+        const us = [t, t + 1, t + 2].map(i => uAt(P.getX(i), P.getY(i))), mx = Math.max(...us);
+        for (let k = 0; k < 3; k++) { let u = us[k]; if (mx - u > per / 2) u += per; U.setXY(t + k, u / tileTex.w, Math.asin(Math.max(-1, Math.min(1, P.getZ(t + k) / halfT))) * halfT / tileTex.h); }
+      }
     }
+    if (kind !== 'tileSolid') {
+      const g0 = eg.groups.find(g => g.materialIndex === 0);
+      const P = eg.attributes.position, U = eg.attributes.uv, keep = [], wind = [];
+      for (let t = g0.start; t < g0.start + g0.count; t += 3) (P.getZ(t) * sgn > 0 ? wind : keep).push(t);
+      const order = [...keep, ...wind], ids = [];
+      for (const t of order) ids.push(t, t + 1, t + 2);
+      const pos = P.array.slice(), uv = U.array.slice(), nrm = eg.attributes.normal.array.slice();
+      ids.forEach((src, k) => { const d = g0.start + k; for (let c = 0; c < 3; c++) { P.array[d * 3 + c] = pos[src * 3 + c]; eg.attributes.normal.array[d * 3 + c] = nrm[src * 3 + c]; } U.array[d * 2] = uv[src * 2]; U.array[d * 2 + 1] = uv[src * 2 + 1]; });
+      for (let k = keep.length * 3; k < order.length * 3; k++) { const d = g0.start + k; U.setXY(d, P.getX(d) / tileTex.w, P.getY(d) / tileTex.h); }
+      P.needsUpdate = U.needsUpdate = eg.attributes.normal.needsUpdate = true;
+      const g1 = eg.groups.find(g => g.materialIndex === 1);
+      eg.clearGroups(); eg.addGroup(g0.start, keep.length * 3, 0); eg.addGroup(g0.start + keep.length * 3, wind.length * 3, 1); eg.addGroup(g1.start, g1.count, 1);
+    }
+    return eg;
+  };
+
+  if (isFwd) {
+    // --- REAL SHIP 44 FORWARD FLAP ARCHITECTURE (matched directly to 4K Ship 44 close-up photography) ---
+    // Three CO-PLANAR parts forming one unified swept delta assembly in the flap plane (`inner` group):
+    // 1) Flat-faced trapezoidal static aero panel extending straight out from the curved nosecone (wide at bottom ~0.82 m,
+    //    tapering smoothly narrower ~0.30 m toward a curved top arch hugging the nosecone tiles)
+    // 2) Prominent straight dark horizontally-ribbed cylindrical hinge seal barrel along the straight tilted hinge axis
+    // 3) Co-planar movable swept-delta forward flap with razor-crisp angular corners, flat bottom edge & short outer tip
+    const dep = 0.09, bev = 0.095, halfT = dep / 2 + bev;
+    const inner = new THREE.Group(); inner.position.set(rootR, y0, 0); inner.rotation.z = tilt; rg.add(inner);
+    const xHBot = 0.80, xHTop = 0.28, barrelGap = 0.30;
+    const dTilt = Math.atan2(xHBot - xHTop, cr);    // hinge line leans slightly more inward than nosecone chord
+    const hLen = Math.hypot(cr, xHBot - xHTop);
+    // 1) Flat co-planar trapezoidal static aero panel (anchored cleanly inside the curved ogive nosecone)
+    const saSh = new THREE.Shape();
+    saSh.moveTo(-0.38, -0.02);
+    saSh.lineTo(xHBot - 0.06, -0.02);
+    saSh.lineTo(xHTop - 0.06, cr + 0.16);
+    saSh.quadraticCurveTo(xHTop - 0.14, cr + 0.42, -0.38, cr + 0.58);
+    saSh.closePath();
+    add(inner, buildFlapPanel(saSh, dep, bev), 's-flaps', [kind, 'tileSolid'], label + ' · static aero');
+    // 2) Prominent straight dark horizontally-ribbed cylindrical hinge seal barrel (visible between static aero & flap)
+    {
+      const rSeal = halfT + 0.014;
+      const sealG = new THREE.CylinderGeometry(rSeal, rSeal, hLen + 0.12, 22, 1, false);
+      scaleUV(sealG, 1, (hLen + 0.12) / 0.55);
+      const sealM = add(inner, sealG, 's-flaps', 'hingeSeal', label + ' · ribbed hinge seal');
+      sealM.position.set((xHBot + xHTop) / 2 + barrelGap * 0.5, cr / 2 + 0.04, 0);
+      sealM.rotation.z = dTilt;
+      // Sleek rounded top arch cap closing the upper end of the ribbed hinge barrel smoothly into the static aero peak
+      const capG = new THREE.SphereGeometry(rSeal, 18, 12, 0, TAU, 0, Math.PI / 2);
+      const capM = add(inner, capG, 's-flaps', 'hingeSeal', label + ' · hinge top arch');
+      capM.position.set(xHTop + barrelGap * 0.5 - Math.sin(dTilt) * 0.08, cr + 0.10, 0);
+      capM.rotation.z = dTilt;
+      // Subtle dark recessed shadow strips flanking both sides of the ribbed barrel (matches the 2 crisp parallel seams on S44)
+      for (const dx of [-0.145, 0.145]) {
+        const seamG = new THREE.BoxGeometry(0.045, hLen + 0.04, halfT * 1.9);
+        const seamM = add(inner, seamG, 's-flaps', 'finDark', label + ' · hinge seam');
+        seamM.position.set((xHBot + xHTop) / 2 + barrelGap * 0.5 + dx, cr / 2 + 0.02, 0);
+        seamM.rotation.z = dTilt;
+      }
+    }
+    // 3) Co-planar movable swept-delta forward flap attached directly to the outer side of the ribbed hinge barrel
+    {
+      const mobGrp = new THREE.Group();
+      mobGrp.position.set(xHBot + barrelGap + 0.04, 0, 0);
+      mobGrp.rotation.z = dTilt;
+      inner.add(mobGrp);
+      const spanMob = span * 0.80, ctMob = ct * 0.66;
+      const dropMob = drop * 0.68;
+      const mobSh = flapShape(spanMob, hLen, ctMob, dropMob, 0.13);
+      add(mobGrp, buildFlapPanel(mobSh, dep, bev), 's-flaps', [kind, 'tileSolid'], label);
+    }
+    // 4) Leeward side: 3 crisp bare stainless-steel mechanical hinge assemblies bridging static aero across barrel to flap
+    {
+      const fracs = [0.06, 0.50, 0.92];
+      const zArm = -sgn * (halfT + 0.008);
+      fracs.forEach((f, idxF) => {
+        const yL = f * cr, xMid = lerp(xHBot, xHTop, f) + barrelGap * 0.5;
+        if (idxF === 1) {
+          const bay = add(inner, new THREE.BoxGeometry(0.22, 0.42, 0.08), 's-flaps', 'engineDark', label + ' · actuator bay');
+          bay.position.set(xMid - 0.14, yL, zArm); bay.rotation.z = dTilt;
+          for (const dy of [-0.10, 0.10]) {
+            const pl = add(inner, new THREE.BoxGeometry(0.46, 0.055, 0.065), 's-flaps', 'steelNC', label + ' · hinge plate');
+            pl.position.set(xMid + 0.02, yL + dy, zArm); pl.rotation.z = dTilt;
+          }
+          const rod = add(inner, new THREE.BoxGeometry(0.50, 0.07, 0.06), 's-flaps', 'steelNC', label + ' · control arm');
+          rod.position.set(xMid + 0.04, yL, zArm); rod.rotation.z = dTilt;
+        } else {
+          const strut = add(inner, new THREE.BoxGeometry(0.44, 0.08, 0.065), 's-flaps', 'steelNC', label + ' · hinge strut');
+          strut.position.set(xMid + 0.02, yL, zArm); strut.rotation.z = dTilt;
+          const pin = add(inner, new THREE.CylinderGeometry(0.036, 0.036, 0.18, 10), 's-flaps', 'steelNC', label + ' · hinge pin');
+          pin.position.set(xMid + 0.15, yL, zArm); pin.rotation.z = dTilt;
+        }
+      });
+    }
+    return;
   }
-  // stainless flaps: the windward face is tiled as part of the flap itself (a separate tile sheet floated off the face
-  // and the steel showed through the gap as a silver line), the face toward the steel side stays bare
-  if (kind !== 'tileSolid') {
-    const sgnW = Math.sin(a - WINDWARD) > 0 ? 1 : -1, g0 = eg.groups.find(g => g.materialIndex === 0);
-    const P = eg.attributes.position, U = eg.attributes.uv, keep = [], wind = [];
-    for (let t = g0.start; t < g0.start + g0.count; t += 3) (P.getZ(t) * sgnW > 0 ? wind : keep).push(t);
-    // regroup the caps (non-indexed): steel cap first, then the windward cap as a third material
-    const order = [...keep, ...wind], ids = [];
-    for (const t of order) ids.push(t, t + 1, t + 2);
-    for (let i = g0.start; i < g0.start + g0.count; i++) ids[i - g0.start] = ids[i - g0.start];
-    const pos = P.array.slice(), uv = U.array.slice(), nrm = eg.attributes.normal.array.slice();
-    ids.forEach((src, k) => { const d = g0.start + k; for (let c = 0; c < 3; c++) { P.array[d * 3 + c] = pos[src * 3 + c]; eg.attributes.normal.array[d * 3 + c] = nrm[src * 3 + c]; } U.array[d * 2] = uv[src * 2]; U.array[d * 2 + 1] = uv[src * 2 + 1]; });
-    for (let k = keep.length * 3; k < order.length * 3; k++) { const d = g0.start + k; U.setXY(d, P.getX(d) / tileTex.w, P.getY(d) / tileTex.h); }
-    P.needsUpdate = U.needsUpdate = eg.attributes.normal.needsUpdate = true;
-    const g1 = eg.groups.find(g => g.materialIndex === 1);
-    eg.clearGroups(); eg.addGroup(g0.start, keep.length * 3, 0); eg.addGroup(g0.start + keep.length * 3, wind.length * 3, 1); eg.addGroup(g1.start, g1.count, 1);
-  }
-  add(inner, eg, 's-flaps', [kind, 'tileSolid'], label);
-  // Real Starship V3 / Ship 42 flap hinge architecture (matched to 2026 Starbase/NSF close-up photography):
+
+  // --- AFT FLAP (Ship 42/44 V3) ---
+  const gapOut = 0.34, dep = 0.14, bev = 0.15;
+  const inner = new THREE.Group(); inner.position.set(rootR + gapOut, y0, 0); inner.rotation.z = tilt; rg.add(inner);
+  add(inner, buildFlapPanel(flapShape(span, cr, ct, drop, corner), dep, bev), 's-flaps', [kind, 'tileSolid'], label);
+  // Real Starship V3 / Ship 42 aft flap hinge architecture (matched to 2026 Starbase/NSF close-up photography):
   // - Windward side: black hexagonal-tiled static aerocover (wide 3-column profile + thin off-white thermal gap-filler
-  //   strip + exposed dark horizontally-ribbed cylindrical hinge seal on aft flaps; ultra-slim single-column profile
-  //   tucked behind the nosecone on forward flaps), continuing seamlessly into the black-tiled top aero hood (tall
-  //   conical/wedge hood on aft flaps; compact low-profile rounded cap on forward flaps) with ZERO floating gap.
-  // - Leeward side: NO bulging stainless-steel fairing pipe — open recessed hinge bay/slot showing the dark satin
-  //   hinge seal cylinder bridged directly by exposed bare stainless-steel horizontal hinge arms & central actuator
-  //   clevis (4 horizontal brackets on aft flaps; 3 brackets + recessed central actuator bay on forward flaps).
-  const sgn = Math.sin(a - WINDWARD) > 0 ? 1 : -1, ct_ = Math.cos(tilt);
-  const yBot = y0 - (isFwd ? 0.06 : 0.14) * ct_;
-  const yFlapTop = y0 + (cr + (isFwd ? 0.12 : 0.15)) * ct_;
-  const yHoodBase = yFlapTop - (isFwd ? 0.0 : 0.02);
-  const hoodLen = isFwd ? 0.28 : 1.48;
+  //   strip + exposed dark horizontally-ribbed cylindrical hinge seal), continuing seamlessly into the black-tiled top
+  //   conical/wedge aero hood with ZERO floating gap.
+  // - Leeward side: NO bulging stainless-steel fairing pipe — open recessed hinge bay showing the dark satin hinge seal
+  //   cylinder bridged directly by 4 exposed bare stainless-steel horizontal hinge arms & central actuator clevis.
+  const ct_ = Math.cos(tilt);
+  const yBot = y0 - 0.14 * ct_;
+  const yFlapTop = y0 + (cr + 0.15) * ct_;
+  const yHoodBase = yFlapTop - 0.02;
+  const hoodLen = 1.48;
   const yTop = Math.min(NOSE_TOP - 0.45, yHoodBase + hoodLen);
   const NR = 14;
   // Helper: hull-wrapped fairing strip over [yA..yB]
@@ -2154,12 +2230,12 @@ function flap(group, a, y0, cr, ct, span, drop, rootR, tilt, label, kind = 'tile
   };
   const hoodScale = (y) => {
     const q = clamp((y - yHoodBase) / Math.max(0.1, yTop - yHoodBase), 0, 1);
-    return Math.max(0.002, Math.pow(1 - q, isFwd ? 0.65 : 0.85));
+    return Math.max(0.002, Math.pow(1 - q, 0.85));
   };
   const tileUv = (arcW) => (u, y) => [u * arcW / tileTex.w, (y - yBot) / tileTex.h];
 
-  if (!isFwd) {
-    // --- AFT FLAP HINGE (Ship 42 / V3: windward static aerocover + white gap-filler + ribbed dark seal tube + conical top hood + 4 leeward steel brackets) ---
+  // --- AFT FLAP HINGE (Ship 42 / V3: windward static aerocover + white gap-filler + ribbed dark seal tube + conical top hood + 4 leeward steel brackets) ---
+  {
     const rAeroOut = 0.25, rAeroTan = 0.60, zAeroEdge = 0.222;
     const rHoodOut = 0.42, rHoodLeeTan = 0.25;
     // 1) Windward hexagonal-tiled static aerocover along the aft flap root
@@ -2248,67 +2324,6 @@ function flap(group, a, y0, cr, ct, span, drop, rootR, tilt, label, kind = 'tile
         }
       });
     }
-  } else {
-    // --- FORWARD FLAP HINGE (Ship 42 / V3: ultra-slim windward tiled aerocover + compact rounded black cap + open leeward slot + 3 steel brackets) ---
-    const rFwdOut = 0.26, rFwdTan = 0.28, rFwdLeeCap = 0.18;
-    const botTap = 0.18;
-    const fwdBodyScale = (y) => y < yBot + botTap ? Math.max(0.002, Math.sin(clamp((y - yBot) / botTap, 0, 1) * Math.PI / 2)) : 1;
-    // 1) Ultra-slim single-tile-column windward static aerocover hugging the curved nosecone
-    buildStrip(sgn, yBot, yHoodBase, 30, y => rFwdOut * fwdBodyScale(y), y => rFwdTan * fwdBodyScale(y), () => 0.04, 'tileSolid', tileUv(0.36));
-    // 2) Compact, low-profile rounded black-tiled top cap (tucked tightly against the black nosecone tiles)
-    buildStrip(sgn, yHoodBase, yTop, 12, y => rFwdOut * hoodScale(y), y => rFwdTan * hoodScale(y), () => 0, 'tileSolid', tileUv(0.36));
-    buildStrip(-sgn, yHoodBase, yTop, 12, y => rFwdOut * hoodScale(y), y => rFwdLeeCap * hoodScale(y), () => 0, 'tileSolid', tileUv(0.28));
-    // 3) Slim curved dark recessed hinge seal core tucked inside the narrow nosecone-to-flap slot (blocks sky leak, gives dark recess)
-    {
-      const SN = 28, SR = 12, sealR = 0.125, sPos = [], sUv = [], sIdx = [];
-      for (let j = 0; j <= SN; j++) {
-        const y = yBot + 0.06 + (yHoodBase - yBot - 0.04) * j / SN;
-        const hr = hullRadiusAt(y), xFlap = (rootR + gapOut) - (y - y0) * Math.tan(tilt);
-        const cx = (hr + Math.max(hr + 0.06, xFlap - 0.02)) * 0.5;
-        for (let i = 0; i <= SR; i++) {
-          const ph = (i / SR) * TAU;
-          sPos.push(cx + sealR * Math.cos(ph), y, sealR * Math.sin(ph));
-          sUv.push(i / SR, (y - yBot) / 0.85);
-        }
-      }
-      for (let j = 0; j < SN; j++) for (let i = 0; i < SR; i++) {
-        const p0 = j * (SR + 1) + i, p1 = p0 + SR + 1;
-        sIdx.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
-      }
-      const sg = new THREE.BufferGeometry();
-      sg.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
-      sg.setAttribute('uv', new THREE.Float32BufferAttribute(sUv, 2));
-      sg.setIndex(sIdx); sg.computeVertexNormals();
-      add(rg, sg, 's-flaps', 'hingeSeal', label + ' · recessed hinge seal');
-    }
-    // 4) Leeward open hinge slot: 3 bare stainless-steel mechanical hinge assemblies (upper, central actuator bay, lower)
-    {
-      const fracs = [0.06, 0.50, 0.92];
-      const zArm = -sgn * 0.205;
-      fracs.forEach((f, idxF) => {
-        const y = yBot + (yHoodBase - yBot) * f;
-        const hr = hullRadiusAt(y), xFlap = (rootR + gapOut) - (y - y0) * Math.tan(tilt);
-        const x0 = hr - 0.05, x1 = Math.max(hr + 0.14, xFlap + 0.07);
-        const len = x1 - x0, xm = (x0 + x1) / 2;
-        if (idxF === 1) {
-          // Central actuator cutout bay + twin triangular/parallel stainless plates + central control arm
-          const bay = add(rg, new THREE.BoxGeometry(0.12, 0.42, 0.14), 's-flaps', 'engineDark', label + ' · actuator bay');
-          bay.position.set(hr + 0.01, y, zArm); bay.rotation.z = tilt;
-          for (const dy of [-0.11, 0.11]) {
-            const pl = add(rg, new THREE.BoxGeometry(len + 0.04, 0.055, 0.085), 's-flaps', 'steelNC', label + ' · hinge plate');
-            pl.position.set(xm, y + dy, zArm); pl.rotation.z = tilt;
-          }
-          const rod = add(rg, new THREE.BoxGeometry(len + 0.08, 0.075, 0.07), 's-flaps', 'steelNC', label + ' · control arm');
-          rod.position.set(xm + 0.02, y, zArm); rod.rotation.z = tilt;
-        } else {
-          // Upper & lower stainless-steel hinge struts + dark flap root clevis
-          const strut = add(rg, new THREE.BoxGeometry(len + 0.04, 0.08, 0.075), 's-flaps', 'steelNC', label + ' · hinge strut');
-          strut.position.set(xm, y, zArm); strut.rotation.z = tilt;
-          const pin = add(rg, new THREE.CylinderGeometry(0.036, 0.036, 0.18, 10), 's-flaps', 'steelNC', label + ' · hinge pin');
-          pin.position.set(x1 - 0.04, y, zArm); pin.rotation.z = tilt;
-        }
-      });
-    }
   }
 }
 const FA1 = WINDWARD + 1.658, FA2 = WINDWARD - 1.658;
@@ -2322,6 +2337,7 @@ flap(sAft, FA2, S0 + 0.1, 13.6, 7.4, 3.9, 0, R + 0.05, 0, 'Aft flap (right)', 's
 // forward flaps: hinge line runs up the nose cone; the free tip hangs at the BOTTOM (aft) with a level lower edge
 // and a swept upper edge - root bottom sits just above the SpaceX logo
 const FF_Y = NOSE0 + 3.55, FF_TILT = Math.atan((noseR(3.55) - noseR(9.15)) / 5.6);
+const CATCH_PIN_Y = NOSE0 + 0.12;
 // the flap body is tilted to follow the cone; drop its lower edge by the same slope (plus ~4°) so that edge ends up
 // square to the ship's axis, even angled slightly aft, as on the real ship
 const FF_DROP = -2.6 * (Math.tan(FF_TILT) + 0.07);
@@ -2468,9 +2484,69 @@ function serialCanvas(text, upward = false) {
   // either side of the logo: the ship's two Starlink terminals (its own link to the ground in flight) - rounded,
   // tiled pads a little taller than wide, standing a little proud of the steel (close-up photo of Ship 39)
   for (const da of [-0.5, 0.5]) tiledPad(sNose, 's-nose', LOGO_Y, LEEWARD + da, 0.65, 1.0, 0.12, 0.16, 0.1, 'Starlink terminal');
-  // on the heat-shield side at the same height, one each side: the same kind of rounded tiled pad, bigger and standing
-  // further out (same photo)
-  for (const sg of [1, -1]) tiledPad(sNose, 's-nose', LOGO_Y, LEEWARD + sg * 1.33, 0.9, 1.25, 0.25, 0.18, 0.13, 'Tiled box');
+  // on the heat-shield edge just above/windward of the catch pins (per S44 & post-flight close-up photos)
+  for (const sg of [1, -1]) tiledPad(sNose, 's-nose', NOSE0 + 1.35, WINDWARD + sg * 1.56, 0.85, 1.12, 0.22, 0.16, 0.12, 'Tiled box');
+  // Ship catch pins (load-bearing catch lugs on both sides of the nosecone base, seated directly on top of the
+  // straight vertical black side strip — per S42/S44 & post-flight catch-pin photos). The tower's chopsticks catch
+  // the ship directly on the flat metallic pads under these two aerodynamic tiled blisters (NOT on the forward flaps).
+  {
+    const pinH = 1.05, pinOut = 0.48, pinHalfW = 0.62, NU = 26, NV = 16;
+    const wBell = u => Math.pow(Math.cos(u * Math.PI / 2), 1.55);   // smooth bell flare into nosecone skin (u in [-1..1])
+    const hProf = v => Math.pow(1 - v, 0.82);                       // smooth upward aero slope back into nosecone
+    for (const sg of [1, -1]) {
+      const aPin = WINDWARD + sg * 1.82;
+      const holder = new THREE.Group(); holder.rotation.y = aPin - Math.PI / 2; sNose.add(holder);
+      // 1) Sculpted black hexagonal-tiled aerodynamic wedge/blister fairing hugging the curved ogive nosecone
+      const pos = [], uv = [], idx = [];
+      for (let j = 0; j <= NV; j++) {
+        const v = j / NV, y = CATCH_PIN_Y + pinH * v, hr = hullRadiusAt(y), hp = hProf(v);
+        for (let i = 0; i <= NU; i++) {
+          const u = -1 + 2 * i / NU, s = u * pinHalfW * (1 - 0.35 * v);
+          const r = hr - 0.015 + pinOut * wBell(u) * hp;
+          const th = s / Math.max(0.5, hr);
+          pos.push(r * Math.cos(th), y, r * Math.sin(th));
+          uv.push(s / tileTex.w, (y - CATCH_PIN_Y) / tileTex.h);
+        }
+      }
+      for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+        const p0 = j * (NU + 1) + i, p1 = p0 + NU + 1;
+        idx.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
+      }
+      const bg = new THREE.BufferGeometry();
+      bg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      bg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      bg.setIndex(idx); bg.computeVertexNormals();
+      const bm = add(holder, bg, 's-nose', 'tileSolid', 'Ship catch pin fairing');
+      bm.material.side = THREE.DoubleSide;
+      // 2) Solid flat horizontal load-bearing underside shelf sealing the blister bottom at y = CATCH_PIN_Y
+      const hr0 = hullRadiusAt(CATCH_PIN_Y);
+      const bPos = [], bUv = [], bIdx = [];
+      for (let i = 0; i <= NU; i++) {
+        const u = -1 + 2 * i / NU, s = u * pinHalfW, th = s / hr0;
+        const rIn = hr0 - 0.02, rOut = hr0 - 0.015 + pinOut * wBell(u);
+        bPos.push(rIn * Math.cos(th), CATCH_PIN_Y, rIn * Math.sin(th));
+        bPos.push(rOut * Math.cos(th), CATCH_PIN_Y, rOut * Math.sin(th));
+        bUv.push(i / NU, 0, i / NU, 1);
+      }
+      for (let i = 0; i < NU; i++) { const p0 = i * 2, p1 = p0 + 2; bIdx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1); }
+      const ug = new THREE.BufferGeometry();
+      ug.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
+      ug.setAttribute('uv', new THREE.Float32BufferAttribute(bUv, 2));
+      ug.setIndex(bIdx); ug.computeVertexNormals();
+      const um = add(holder, ug, 's-nose', 'engineDark', 'Ship catch pin base');
+      um.material.side = THREE.DoubleSide;
+      // 3) Protruding bare metallic rounded-rectangular load-bearing catch pad on the flat underside (per post-flight close-up)
+      const padSh = new THREE.Shape(), pw = 0.28, pd = 0.11, pr = 0.05;
+      padSh.moveTo(-pd + pr, -pw); padSh.lineTo(pd - pr, -pw); padSh.quadraticCurveTo(pd, -pw, pd, -pw + pr);
+      padSh.lineTo(pd, pw - pr); padSh.quadraticCurveTo(pd, pw, pd - pr, pw);
+      padSh.lineTo(-pd + pr, pw); padSh.quadraticCurveTo(-pd, pw, -pd, pw - pr);
+      padSh.lineTo(-pd, -pw + pr); padSh.quadraticCurveTo(-pd, -pw, -pd + pr, -pw);
+      const padGeo = new THREE.ExtrudeGeometry(padSh, { depth: 0.06, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 3 });
+      padGeo.rotateX(Math.PI / 2);   // lay flat horizontally under the catch pin shelf
+      const pm = add(holder, padGeo, 's-nose', 'steelNC', 'Ship catch pin');
+      pm.position.set(hr0 + 0.27, CATCH_PIN_Y - 0.015, 0);
+    }
+  }
   // serial: just outboard of the right-hand docking port, reading bottom-to-top (Ship 41 photo). A ship with a name
   // painted on carries it white on the black instead: above the Pez slot's right end, close in to the black part's
   // corner, the name over the serial at the same width ("DON'T PANIC" / "S42", photo of Ship 42)

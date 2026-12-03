@@ -2005,7 +2005,7 @@ async function loadStarshipModel() {
     if (sv) q.set('s', sv); if (bv) q.set('b', bv); if (nv) q.set('n', nv);
     try { await Promise.race([document.fonts.load("700 84px 'Stardos Stencil'"), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}   // the serials' stencil
     const run = new Function('THREE', 'mergeGeometries', 'renderer', 'scene', 'isMobile', 'maxAniso', 'location',
-      code + '\nreturn { groups, parts, fluids, engines, deployer, FF_Y, FF_DROP, WINDWARD, R, satR, RSL, RVAC, rcsPorts: typeof rcsPorts !== "undefined" ? rcsPorts : [] };');
+      code + '\nreturn { groups, parts, fluids, engines, deployer, FF_Y, FF_DROP, CATCH_PIN_Y: typeof CATCH_PIN_Y !== "undefined" ? CATCH_PIN_Y : null, WINDWARD, R, satR, RSL, RVAC, rcsPorts: typeof rcsPorts !== "undefined" ? rcsPorts : [] };');
     return run(THREE, mergeGeometries, renderer, new THREE.Scene(), MOBILE, renderer.capabilities.getMaxAnisotropy(), { search: '?' + q.toString() });
   } catch (e) { console.warn('launch sim: the 3D Starship model could not be used, drawing the simple one', e); return null; }
 }
@@ -2139,8 +2139,8 @@ function superHeavy3d() {
   g.userData = { legs: [], fins: [], heat, plume: plumeOn(g, 140, 9, 0x9e8cff), plumes };
   return g;
 }
-// caught, the ship hangs just under its forward flaps (their lowest point resting above the arms' top)
-const SHIP_HANG = SSM ? SSM.FF_Y - 72.8 + SSM.FF_DROP - 1.6 - 0.3 : 37;
+// caught, the ship rests on its two side catch pins (below the forward flaps), seated directly on top of the chopsticks catch rails (ARM_Y + 2.025 m)
+const SHIP_HANG = SSM && SSM.CATCH_PIN_Y != null ? (SSM.CATCH_PIN_Y - 72.8 - 0.09) - 2.025 : 38.45;
 // bodies: the upper stage, and each booster. Stacked until they separate, then each flies on its own.
 const upper = VEH === 'ss' ? (SSM ? ship3d() : ship()) : falconUpper();
 const upperBase = VEH === 'ss' ? 72.8 : 48;                     // metres above the stack's base
@@ -3784,8 +3784,8 @@ function frame() {
         if (k > 0) shipZ.lerp(want, k).normalize();
       }
     }
-    // a caught ship hangs from the tower's arms
-    const shipHang = VEH === 'ss' && shipCatch && towerShown ? (ARM_Y - SHIP_HANG) * VS * vScale *   /* (caught just under its forward flaps, which rest above the arms) */ smooth((simT - (A.s2.land - 40)) / 35) : 0;
+    // a caught ship rests on its two side catch pins directly on top of the tower's chopstick catch rails
+    const shipHang = VEH === 'ss' && shipCatch && towerShown ? (ARM_Y - SHIP_HANG) * VS * vScale * smooth((simT - (A.s2.land - 40)) / 35) : 0;
     const tau = simT - sepT, lit = Math.max(0, simT - ses1);
     const gap = (upperBase + 14 * (1 - Math.exp(-tau / 3)) + 70 * (1 - Math.exp(-lit / 12))) * (1 - smooth((tau - 25) / 60));
     const along = d.clone().normalize();
