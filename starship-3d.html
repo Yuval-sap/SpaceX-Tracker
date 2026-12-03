@@ -646,6 +646,9 @@ const MAKERS = {
     return new THREE.MeshStandardMaterial({ color: 0xffffff, map: t, bumpMap: t, bumpScale: 0.9, metalness: 0.38, roughness: 0.52, side: THREE.DoubleSide });
   },
   gapFiller: () => new THREE.MeshStandardMaterial({ color: 0xcfd3d9, metalness: 0.08, roughness: 0.78, side: THREE.DoubleSide }),
+  catchRim: () => new THREE.MeshStandardMaterial({ color: 0x262a31, metalness: 0.72, roughness: 0.34, side: THREE.DoubleSide }),
+  catchCavity: () => new THREE.MeshStandardMaterial({ color: 0x101216, metalness: 0.32, roughness: 0.72, side: THREE.DoubleSide }),
+  catchPad: () => new THREE.MeshStandardMaterial({ color: 0xbac0c8, metalness: 0.86, roughness: 0.28 }),
   shieldBand: () => new THREE.MeshStandardMaterial({ color: 0x040405, metalness: 0.1, roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),   // matte black beside the tiles
   sat: () => new THREE.MeshStandardMaterial({ color: 0x3a3e46, metalness: 0.6, roughness: 0.45 }),
   mli: () => new THREE.MeshStandardMaterial({ color: 0xc9a25a, metalness: 1, roughness: 0.32 }),
@@ -2616,65 +2619,156 @@ function serialCanvas(text, upward = false) {
   for (const da of [-0.5, 0.5]) tiledPad(sNose, 's-nose', LOGO_Y, LEEWARD + da, 0.65, 1.0, 0.12, 0.16, 0.1, 'Starlink terminal');
   // on the heat-shield edge just above/windward of the catch pins (per S44 & post-flight close-up photos)
   for (const sg of [1, -1]) tiledPad(sNose, 's-nose', NOSE0 + 1.35, WINDWARD + sg * 1.56, 0.85, 1.12, 0.22, 0.16, 0.12, 'Tiled box');
-  // Ship catch pins (load-bearing catch lugs on both sides of the nosecone base, seated directly on top of the
-  // straight vertical black side strip — per S42/S44 & post-flight catch-pin photos). The tower's chopsticks catch
-  // the ship directly on the flat metallic pads under these two aerodynamic tiled blisters (NOT on the forward flaps).
+  // Ship catch pins (sculpted bell-arch load-bearing catch lugs on both sides of the nosecone base, centered directly
+  // atop the straight vertical black side band — per S44 & post-flight underside close-up photos).
+  // Features: smooth tangential S-curve bell-arch tiled blister, thick rolled dark metallic structural arch lip,
+  // deep dark charred recessed underside cavity with internal structural gusset ribs, and a compact chamfered bare
+  // machined-steel contact pad tucked cleanly inside the arch apex (ZERO flat grey triangle or weld-striped block).
   {
-    const pinH = 1.05, pinOut = 0.48, pinHalfW = 0.62, NU = 26, NV = 16;
-    const wBell = u => Math.pow(Math.cos(u * Math.PI / 2), 1.55);   // smooth bell flare into nosecone skin (u in [-1..1])
-    const hProf = v => Math.pow(1 - v, 0.82);                       // smooth upward aero slope back into nosecone
+    const pinH = 0.94, pinOut = 0.34, pinHalfW = 0.56, NU = 34, NV = 18;
+    // Smooth flat-topped S-curve bell arch: broad rounded structural crown around |u|<=0.15, tangential (slope=0) into hull at u=+-1
+    const wArch = u => {
+      const a = Math.min(1, Math.max(0, (Math.abs(u) - 0.15) / 0.85));
+      return 0.5 * (1 + Math.cos(Math.PI * a));
+    };
+    const hProf = v => Math.pow(Math.cos(v * Math.PI * 0.5), 1.12);
+    const lipR = 0.024, yRim = CATCH_PIN_Y + lipR;
     for (const sg of [1, -1]) {
-      const aPin = WINDWARD + sg * 1.82;
+      const aPin = WINDWARD + sg * 1.77; // exact center of straight vertical black side band (1.62..1.92)
       const holder = new THREE.Group(); holder.rotation.y = aPin - Math.PI / 2; sNose.add(holder);
-      // 1) Sculpted black hexagonal-tiled aerodynamic wedge/blister fairing hugging the curved ogive nosecone
-      const pos = [], uv = [], idx = [];
-      for (let j = 0; j <= NV; j++) {
-        const v = j / NV, y = CATCH_PIN_Y + pinH * v, hr = hullRadiusAt(y), hp = hProf(v);
+      const hr0 = hullRadiusAt(CATCH_PIN_Y);
+      const rSkin0 = hr0 + 0.032; // embedded 8 mm inside the +0.04 tile/band skin so flanks vanish tangentially
+
+      // 1) Sculpted black hexagonal-tiled aerodynamic upper bell-arch blister (true arc-length UVs)
+      {
+        const pos = [], uv = [], idx = [], yStart = CATCH_PIN_Y + lipR * 1.65;
+        for (let j = 0; j <= NV; j++) {
+          const v = j / NV, y = lerp(yStart, CATCH_PIN_Y + pinH, v), hr = hullRadiusAt(y), hp = hProf(v);
+          const rSk = hr + 0.032;
+          let arc = 0, px = 0, pz = 0;
+          for (let i = 0; i <= NU; i++) {
+            const u = -1 + 2 * i / NU, s = u * pinHalfW * (1 - 0.24 * v);
+            const r = rSk + pinOut * wArch(u) * hp;
+            const th = s / Math.max(0.5, hr);
+            const x = r * Math.cos(th), z = r * Math.sin(th);
+            if (i > 0) arc += Math.hypot(x - px, z - pz);
+            px = x; pz = z;
+            pos.push(x, y, z);
+            uv.push(arc / tileTex.w, (y - CATCH_PIN_Y) / tileTex.h);
+          }
+        }
+        for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+          const p0 = j * (NU + 1) + i, p1 = p0 + NU + 1;
+          idx.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
+        }
+        const bg = new THREE.BufferGeometry();
+        bg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        bg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        bg.setIndex(idx); bg.computeVertexNormals();
+        add(holder, bg, 's-nose', 'tileSolid', 'Ship catch pin fairing');
+      }
+
+      // 2) Thick sculpted dark metallic rolled structural lip / arch rim framing the entire S-curved lower edge
+      {
+        const NR = 10;
+        const rPos = [], rIdx = [];
+        // Sample centerline along the S-curved arch at y = yRim
+        const ctr = [];
         for (let i = 0; i <= NU; i++) {
-          const u = -1 + 2 * i / NU, s = u * pinHalfW * (1 - 0.35 * v);
-          const r = hr - 0.015 + pinOut * wBell(u) * hp;
-          const th = s / Math.max(0.5, hr);
-          pos.push(r * Math.cos(th), y, r * Math.sin(th));
-          uv.push(s / tileTex.w, (y - CATCH_PIN_Y) / tileTex.h);
+          const u = -1 + 2 * i / NU, s = u * pinHalfW, th = s / hr0;
+          const w = wArch(u);
+          const r = rSkin0 + pinOut * w - lipR * 0.45 * w;
+          ctr.push([r * Math.cos(th), yRim, r * Math.sin(th), w]);
+        }
+        for (let i = 0; i <= NU; i++) {
+          const p = ctr[i];
+          const p0 = ctr[Math.max(0, i - 1)], p1 = ctr[Math.min(NU, i + 1)];
+          const tx = p1[0] - p0[0], tz = p1[2] - p0[2], tl = Math.hypot(tx, tz) || 1;
+          // Outward horizontal normal in XZ plane perpendicular to arch tangent (pointing away from hull +X)
+          let nx = tz / tl, nz = -tx / tl;
+          if (nx < 0) { nx = -nx; nz = -nz; }
+          const locR = lipR * (0.35 + 0.65 * Math.pow(p[3], 0.45));
+          for (let k = 0; k <= NR; k++) {
+            // Sweeps from upper outer tile junction (a=0) around bottom lip (a=pi/2) to inner recessed wall (a=pi)
+            const a = (k / NR) * Math.PI * 1.15 - 0.15;
+            const ca = Math.cos(a), sa = Math.sin(a);
+            rPos.push(p[0] + nx * locR * ca, p[1] - locR * sa, p[2] + nz * locR * ca);
+          }
+        }
+        for (let i = 0; i < NU; i++) for (let k = 0; k < NR; k++) {
+          const a = i * (NR + 1) + k, b = a + NR + 1;
+          rIdx.push(a, a + 1, b, a + 1, b + 1, b);
+        }
+        const rgLip = new THREE.BufferGeometry();
+        rgLip.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+        rgLip.setIndex(rIdx); rgLip.computeVertexNormals();
+        add(holder, rgLip, 's-nose', 'catchRim', 'Ship catch pin structural lip');
+      }
+
+      // 3) Deep dark charred recessed underside cavity following the exact curved hull (ZERO flat protruding chord!)
+      {
+        const NC = 6;
+        const cPos = [], cIdx = [];
+        for (let j = 0; j <= NC; j++) {
+          const q = j / NC; // 0 = curved hull wall, 1 = inner edge of rolled structural lip
+          for (let i = 0; i <= NU; i++) {
+            const u = -1 + 2 * i / NU, s = u * pinHalfW, th = s / hr0, w = wArch(u);
+            const rOut = rSkin0 + Math.max(0, pinOut * w - lipR * 1.05 * w);
+            const r = lerp(rSkin0 - 0.01, rOut, q);
+            // Recessed 4.5 cm upward into the arch pocket, curving gently down toward the outer structural lip
+            const y = CATCH_PIN_Y + lipR * 0.6 + 0.048 * Math.sin(q * Math.PI * 0.72) * (0.25 + 0.75 * w);
+            cPos.push(r * Math.cos(th), y, r * Math.sin(th));
+          }
+        }
+        for (let j = 0; j < NC; j++) for (let i = 0; i < NU; i++) {
+          const a = j * (NU + 1) + i, b = a + NU + 1;
+          cIdx.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+        const cg = new THREE.BufferGeometry();
+        cg.setAttribute('position', new THREE.Float32BufferAttribute(cPos, 3));
+        cg.setIndex(cIdx); cg.computeVertexNormals();
+        add(holder, cg, 's-nose', 'catchCavity', 'Ship catch pin base');
+      }
+
+      // 4) Sculpted dark metallic load-bearing pad housing + flanking internal structural gusset ribs
+      const padCenterR = rSkin0 + pinOut - 0.072;
+      {
+        // Compact beveled dark metallic housing collar framing the bare contact pad
+        const colSh = new THREE.Shape(), cw = 0.195, cd = 0.068, crC = 0.036;
+        colSh.moveTo(-cd + crC, -cw); colSh.lineTo(cd - crC, -cw); colSh.quadraticCurveTo(cd, -cw, cd, -cw + crC);
+        colSh.lineTo(cd, cw - crC); colSh.quadraticCurveTo(cd, cw, cd - crC, cw);
+        colSh.lineTo(-cd + crC, cw); colSh.quadraticCurveTo(-cd, cw, -cd, cw - crC);
+        colSh.lineTo(-cd, -cw + crC); colSh.quadraticCurveTo(-cd, -cw, -cd + crC, -cw);
+        const colGeo = new THREE.ExtrudeGeometry(colSh, { depth: 0.032, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 3 });
+        colGeo.rotateX(Math.PI / 2);
+        const cm = add(holder, colGeo, 's-nose', 'catchRim', 'Ship catch pin housing');
+        cm.position.set(padCenterR, CATCH_PIN_Y + 0.048, 0);
+        // Two angled dark structural gusset ribs bracing the load pad back into the hull inside the arch
+        for (const gz of [-0.155, 0.155]) {
+          const ribG = new THREE.BoxGeometry(0.18, 0.034, 0.022);
+          const ribM = add(holder, ribG, 's-nose', 'catchRim', 'Ship catch pin gusset');
+          ribM.position.set(padCenterR - 0.11, CATCH_PIN_Y + 0.044, gz);
+          ribM.rotation.y = gz > 0 ? 0.28 : -0.28;
         }
       }
-      for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
-        const p0 = j * (NU + 1) + i, p1 = p0 + NU + 1;
-        idx.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
+
+      // 5) Compact, sleek bare machined-steel load-bearing contact pad nested neatly at the arch apex (ZERO weld lines)
+      {
+        const padSh = new THREE.Shape(), pw = 0.152, pd = 0.046, pr = 0.026;
+        padSh.moveTo(-pd + pr, -pw); padSh.lineTo(pd - pr, -pw); padSh.quadraticCurveTo(pd, -pw, pd, -pw + pr);
+        padSh.lineTo(pd, pw - pr); padSh.quadraticCurveTo(pd, pw, pd - pr, pw);
+        padSh.lineTo(-pd + pr, pw); padSh.quadraticCurveTo(-pd, pw, -pd, pw - pr);
+        padSh.lineTo(-pd, -pw + pr); padSh.quadraticCurveTo(-pd, -pw, -pd + pr, -pw);
+        const padGeo = new THREE.ExtrudeGeometry(padSh, { depth: 0.024, bevelEnabled: true, bevelThickness: 0.007, bevelSize: 0.007, bevelSegments: 3 });
+        padGeo.rotateX(Math.PI / 2);
+        const pm = add(holder, padGeo, 's-nose', 'catchPad', 'Ship catch pin');
+        pm.position.set(padCenterR, CATCH_PIN_Y + 0.028, 0);
+        // Two tiny dark fastener pockets flanking the contact pad inside the arch
+        for (const bz of [-0.21, 0.21]) {
+          const bolt = add(holder, new THREE.CylinderGeometry(0.013, 0.013, 0.018, 10), 's-nose', 'catchCavity', 'Ship catch pin fastener');
+          bolt.position.set(padCenterR - 0.015, CATCH_PIN_Y + 0.026, bz);
+        }
       }
-      const bg = new THREE.BufferGeometry();
-      bg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      bg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      bg.setIndex(idx); bg.computeVertexNormals();
-      const bm = add(holder, bg, 's-nose', 'tileSolid', 'Ship catch pin fairing');
-      bm.material.side = THREE.DoubleSide;
-      // 2) Solid flat horizontal load-bearing underside shelf sealing the blister bottom at y = CATCH_PIN_Y
-      const hr0 = hullRadiusAt(CATCH_PIN_Y);
-      const bPos = [], bUv = [], bIdx = [];
-      for (let i = 0; i <= NU; i++) {
-        const u = -1 + 2 * i / NU, s = u * pinHalfW, th = s / hr0;
-        const rIn = hr0 - 0.02, rOut = hr0 - 0.015 + pinOut * wBell(u);
-        bPos.push(rIn * Math.cos(th), CATCH_PIN_Y, rIn * Math.sin(th));
-        bPos.push(rOut * Math.cos(th), CATCH_PIN_Y, rOut * Math.sin(th));
-        bUv.push(i / NU, 0, i / NU, 1);
-      }
-      for (let i = 0; i < NU; i++) { const p0 = i * 2, p1 = p0 + 2; bIdx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1); }
-      const ug = new THREE.BufferGeometry();
-      ug.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
-      ug.setAttribute('uv', new THREE.Float32BufferAttribute(bUv, 2));
-      ug.setIndex(bIdx); ug.computeVertexNormals();
-      const um = add(holder, ug, 's-nose', 'engineDark', 'Ship catch pin base');
-      um.material.side = THREE.DoubleSide;
-      // 3) Protruding bare metallic rounded-rectangular load-bearing catch pad on the flat underside (per post-flight close-up)
-      const padSh = new THREE.Shape(), pw = 0.28, pd = 0.11, pr = 0.05;
-      padSh.moveTo(-pd + pr, -pw); padSh.lineTo(pd - pr, -pw); padSh.quadraticCurveTo(pd, -pw, pd, -pw + pr);
-      padSh.lineTo(pd, pw - pr); padSh.quadraticCurveTo(pd, pw, pd - pr, pw);
-      padSh.lineTo(-pd + pr, pw); padSh.quadraticCurveTo(-pd, pw, -pd, pw - pr);
-      padSh.lineTo(-pd, -pw + pr); padSh.quadraticCurveTo(-pd, -pw, -pd + pr, -pw);
-      const padGeo = new THREE.ExtrudeGeometry(padSh, { depth: 0.06, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 3 });
-      padGeo.rotateX(Math.PI / 2);   // lay flat horizontally under the catch pin shelf
-      const pm = add(holder, padGeo, 's-nose', 'steelNC', 'Ship catch pin');
-      pm.position.set(hr0 + 0.27, CATCH_PIN_Y - 0.015, 0);
     }
   }
   // serial: just outboard of the right-hand docking port, reading bottom-to-top (Ship 41 photo). A ship with a name
