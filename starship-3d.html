@@ -2107,148 +2107,109 @@ function flap(group, a, y0, cr, ct, span, drop, rootR, tilt, label, kind = 'tile
   };
 
   if (isFwd) {
-    // --- REAL SHIP 44 FORWARD FLAP ARCHITECTURE (reconciled to windward S44 & leeward rollout close-ups) ---
-    // 1) Nosecone-hugging straight ribbed hinge barrel + co-planar sharp swept-delta movable forward flap
-    // 2) Hull-following windward flared trapezoidal black-tiled static aerocover (built in ship rg coords via hullRadiusAt(y))
-    // 3) Plump rounded black-tiled aerodynamic TOP COWL / CONE (built in ship rg coords via hullRadiusAt(y)) that completely
-    //    envelopes the entire top end of the ribbed hinge barrel (windward + crest + leeward, ZERO exposed cylinder cap!)
-    //    and tapers smoothly along the curved ogive nosecone surface into the black nosecone tiles
-    // 4) Leeward narrow hinge bay with 3 bare stainless-steel brackets bridging cleanly from the nosecone across the barrel
+    // --- REAL SHIP 44 CO-PLANAR FORWARD FLAP ARCHITECTURE (matched to 4K Ship 44 windward & leeward close-ups) ---
+    // 1) Co-planar flat-faced trapezoidal static aero panel extending straight out from the nosecone (wide ~0.80 m at bottom -> ~0.28 m at top)
+    // 2) Prominent straight angled dark horizontally-ribbed cylindrical hinge seal barrel fully exposed between static aero & flap
+    // 3) Co-planar movable swept-delta forward flap with razor-crisp angular corners, flat bottom edge & short outer tip
+    // 4) Plump, rounded black-tiled aerodynamic TOP CONE / COWL (built in ship rg coords via hullRadiusAt(y)) enveloping
+    //    the upper end of BOTH the static aero panel and the ribbed hinge barrel (ZERO V-notch & ZERO exposed cylinder cap!)
+    //    and tapering smoothly along the curved ogive nosecone into the black nosecone tiles
+    // 5) Leeward side: 3 crisp bare stainless-steel mechanical hinge assemblies bridging static aero across barrel to flap
     const dep = 0.09, bev = 0.095, halfT = dep / 2 + bev;
     const inner = new THREE.Group(); inner.position.set(rootR, y0, 0); inner.rotation.z = tilt; rg.add(inner);
-    const xBarrel = 0.19, rSeal = halfT + 0.012;
-    const xFlapRoot = xBarrel + 0.145;
+    const xHBot = 0.80, xHTop = 0.28, barrelGap = 0.30;
+    const dTilt = Math.atan2(xHBot - xHTop, cr);    // hinge line leans slightly more inward than nosecone chord
+    const hLen = Math.hypot(cr, xHBot - xHTop);
+    const rSeal = halfT + 0.014;
     const ct_ = Math.cos(tilt), st_ = Math.sin(tilt);
     const toRgX = (xL, yL) => rootR + xL * ct_ - yL * st_;
     const toRgY = (xL, yL) => y0 + xL * st_ + yL * ct_;
-    const xBarrelRg = y => rootR + xBarrel * ct_ - ((y - y0 - xBarrel * st_) / ct_) * st_;
 
-    // 1) Sharp swept-delta movable forward flap positioned cleanly beside the straight ribbed hinge barrel
+    // 1) Flat co-planar trapezoidal static aero panel (anchored cleanly inside nosecone, terminating inside the top cowl base)
+    const saSh = new THREE.Shape();
+    saSh.moveTo(-0.38, -0.02);
+    saSh.lineTo(xHBot - 0.06, -0.02);
+    saSh.lineTo(xHTop - 0.05, cr - 0.03);
+    saSh.lineTo(-0.38, cr - 0.03);
+    saSh.closePath();
+    add(inner, buildFlapPanel(saSh, dep, bev), 's-flaps', [kind, 'tileSolid'], label + ' · static aero');
+
+    // 2) Prominent straight dark horizontally-ribbed cylindrical hinge seal barrel (fully visible between static aero & flap)
     {
-      const spanMob = span * 0.88, ctMob = ct * 0.68, dropMob = drop * 0.86;
-      const mobSh = flapShape(spanMob, cr, ctMob, dropMob, 0.13);
-      const mobM = add(inner, buildFlapPanel(mobSh, dep, bev), 's-flaps', [kind, 'tileSolid'], label);
-      mobM.position.set(xFlapRoot, 0, 0);
-    }
-    // 2) Prominent straight dark horizontally-ribbed cylindrical hinge seal barrel tucked cleanly into the top cowl
-    const yLBarBot = -0.08, yLBarTop = cr - 0.04;
-    {
-      const sealH = yLBarTop - yLBarBot;
+      const sealH = hLen - 0.02;
       const sealG = new THREE.CylinderGeometry(rSeal, rSeal, sealH, 24, 1, false);
       scaleUV(sealG, 1, sealH / 0.55);
       const sealM = add(inner, sealG, 's-flaps', 'hingeSeal', label + ' · ribbed hinge seal');
-      sealM.position.set(xBarrel, (yLBarBot + yLBarTop) / 2, 0);
-      // Crisp dark seam groove between hinge barrel and movable flap
-      const seamG = new THREE.BoxGeometry(0.036, cr + 0.02, halfT * 1.85);
-      const seamM = add(inner, seamG, 's-flaps', 'finDark', label + ' · hinge seam');
-      seamM.position.set(xBarrel + rSeal * 0.88, cr / 2 - 0.02, 0);
+      sealM.position.set((xHBot + xHTop) / 2 + barrelGap * 0.5, cr / 2 - 0.02, 0);
+      sealM.rotation.z = dTilt;
+      // Subtle dark recessed shadow strips flanking both sides of the ribbed barrel (matches the 2 crisp parallel seams on S44)
+      for (const dx of [-0.145, 0.145]) {
+        const seamG = new THREE.BoxGeometry(0.045, hLen - 0.06, halfT * 1.9);
+        const seamM = add(inner, seamG, 's-flaps', 'finDark', label + ' · hinge seam');
+        seamM.position.set((xHBot + xHTop) / 2 + barrelGap * 0.5 + dx, cr / 2 - 0.03, 0);
+        seamM.rotation.z = dTilt;
+      }
     }
-    // 3) Hull-following windward flared trapezoidal black-tiled static aerocover (wide ~0.76 m bottom skirt -> 0.36 m at cowl)
-    const yBot = toRgY(xBarrel, yLBarBot);
-    const yHoodBase = toRgY(xBarrel, yLBarTop - 0.03);
-    const zWindBot = 0.76, zWindTop = 0.36;
-    const rCap0 = rSeal + 0.048; // 0.200 m — wraps 4.8 cm outside the 0.152 m barrel on ALL sides
+
+    // 3) Co-planar movable swept-delta forward flap attached directly to the outer side of the ribbed hinge barrel
     {
-      const NY = 30, NU = 12;
-      const sPos = [], sUv = [], sIdx = [];
-      for (let j = 0; j <= NY; j++) {
-        const v = j / NY, y = lerp(yBot, yHoodBase, v);
-        const hr = hullRadiusAt(y), bx = xBarrelRg(y);
-        const zHull = lerp(zWindBot, zWindTop, v);
-        const tHull = sgn * zHull / Math.max(0.5, hr);
-        const x0 = (hr - 0.04) * Math.cos(tHull), z0 = (hr - 0.04) * Math.sin(tHull);
-        const x1 = bx + 0.01, z1 = sgn * (rCap0 - 0.02);
-        // Smooth convex outward bulge along the static aerocover
-        const xm = (x0 + x1) * 0.5 + 0.075, zm = (z0 + z1) * 0.5 + sgn * 0.045;
-        let arc = 0, px = x0, pz = z0;
-        for (let i = 0; i <= NU; i++) {
-          const u = i / NU, omt = 1 - u;
-          const x = omt * omt * x0 + 2 * omt * u * xm + u * u * x1;
-          const z = omt * omt * z0 + 2 * omt * u * zm + u * u * z1;
-          if (i > 0) arc += Math.hypot(x - px, z - pz);
-          px = x; pz = z;
-          sPos.push(x, y, z);
-          sUv.push(arc / tileTex.w, (y - yBot) / tileTex.h);
-        }
-      }
-      for (let j = 0; j < NY; j++) for (let i = 0; i < NU; i++) {
-        const p0 = j * (NU + 1) + i, p1 = p0 + NU + 1;
-        if (sgn > 0) sIdx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1);
-        else sIdx.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
-      }
-      const sg = new THREE.BufferGeometry();
-      sg.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
-      sg.setAttribute('uv', new THREE.Float32BufferAttribute(sUv, 2));
-      sg.setIndex(sIdx); sg.computeVertexNormals();
-      const sm = add(rg, sg, 's-flaps', 'tileSolid', label + ' · static aero');
-      sm.material.side = THREE.DoubleSide;
-      // Solid flat dark bottom closure sealing the horizontal lower edge of the windward static aerocover
-      const hrB = hullRadiusAt(yBot), bxB = xBarrelRg(yBot);
-      const tHB = sgn * zWindBot / Math.max(0.5, hrB);
-      const x0B = (hrB - 0.04) * Math.cos(tHB), z0B = (hrB - 0.04) * Math.sin(tHB);
-      const x1B = bxB + 0.01, z1B = sgn * (rCap0 - 0.02);
-      const xmB = (x0B + x1B) * 0.5 + 0.075, zmB = (z0B + z1B) * 0.5 + sgn * 0.045;
-      const bp = [], bi = [];
-      for (let i = 0; i <= NU; i++) {
-        const u = i / NU, omt = 1 - u;
-        const x = omt * omt * x0B + 2 * omt * u * xmB + u * u * x1B;
-        const z = omt * omt * z0B + 2 * omt * u * zmB + u * u * z1B;
-        const tIn = Math.atan2(z, x);
-        bp.push((hrB - 0.06) * Math.cos(tIn), yBot, (hrB - 0.06) * Math.sin(tIn), x, yBot, z);
-      }
-      for (let i = 0; i < NU; i++) { const p0 = i * 2, p1 = p0 + 2; bi.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1); }
-      const bg = new THREE.BufferGeometry();
-      bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
-      bg.setIndex(bi); bg.computeVertexNormals();
-      const bm = add(rg, bg, 's-flaps', 'finDark', label + ' · static aero base');
-      bm.material.side = THREE.DoubleSide;
+      const mobGrp = new THREE.Group();
+      mobGrp.position.set(xHBot + barrelGap + 0.04, 0, 0);
+      mobGrp.rotation.z = dTilt;
+      inner.add(mobGrp);
+      const spanMob = span * 0.80, ctMob = ct * 0.66;
+      const dropMob = drop * 0.68;
+      const mobSh = flapShape(spanMob, hLen, ctMob, dropMob, 0.13);
+      add(mobGrp, buildFlapPanel(mobSh, dep, bev), 's-flaps', [kind, 'tileSolid'], label);
     }
-    // 4) Plump, rounded black-tiled aerodynamic TOP COWL / CONE (ship rg coords via hullRadiusAt(y)):
-    //    - Base wraps 100% outside the ribbed hinge barrel (windward wall + true semicircular bullnose crest + leeward wall)
-    //    - Follows the exact curved ogive nosecone all the way up to a clean rounded prow flush with the nosecone tiles
-    //    - True arc-length tile UVs so every hex tile matches the nosecone's exact scale
+
+    // 4) Plump, rounded black-tiled aerodynamic TOP CONE / COWL (ship rg coords via hullRadiusAt(y)):
+    //    - Base wraps 100% outside BOTH the top of the static aero panel AND the top of the ribbed hinge barrel
+    //    - Closes the upper angle between nosecone, barrel, and movable flap leading edge cleanly (ZERO V-notch!)
+    //    - Follows the exact curved ogive nosecone up to a smooth rounded prow flush with the black nosecone tiles
     {
-      const yHoodTop = Math.min(NOSE_TOP - 0.5, yHoodBase + 1.12);
-      const hr0 = hullRadiusAt(yHoodBase), bx0 = xBarrelRg(yHoodBase);
+      const xBarTop = xHTop + barrelGap * 0.5;
+      const yHoodBase = toRgY(xBarTop, cr - 0.10);
+      const yBotRef = toRgY(xHBot, 0);
+      const yHoodTop = Math.min(NOSE_TOP - 0.45, yHoodBase + 1.42);
+      const hr0 = hullRadiusAt(yHoodBase);
+      const bx0 = toRgX(xBarTop, cr - 0.10);
       const drCenter0 = bx0 - hr0;
-      const zLee0 = rCap0 + 0.025; // slightly wider than bullnose radius so leeward wall flares cleanly onto nosecone
-      const NW = 8, NC = 10, NL = 8, NA = NW + NC + NL; // 26 segments around each cross-section ring
-      const NY = 22;
+      const rCap0 = rSeal + 0.052; // 0.206 m — envelopes the 0.154 m barrel & static aero cleanly on all sides
+      const zWind0 = 0.28, zLee0 = 0.25;
+      const NW = 8, NC = 10, NL = 8, NA = NW + NC + NL;
+      const NY = 24;
+      const totTilt = tilt + dTilt;
       const sampleRing = (q) => {
         const yCenter = lerp(yHoodBase, yHoodTop, q);
-        // Smooth cosine aerodynamic dome: stays full around the barrel top, then tapers organically into the nosecone
         const sc = Math.max(0.002, Math.cos(q * Math.PI * 0.5));
         const hr = hullRadiusAt(yCenter);
         const rCenter = hr + drCenter0 * sc;
         const rArch = rCap0 * sc;
-        const zW = zWindTop * sc, zL = zLee0 * sc;
+        const zW = zWind0 * sc, zL = zLee0 * sc;
         const tW = sgn * zW / Math.max(0.5, hr), tL = -sgn * zL / Math.max(0.5, hr);
         const xW0 = (hr - 0.04) * Math.cos(tW), zW0 = (hr - 0.04) * Math.sin(tW);
         const xL0 = (hr - 0.04) * Math.cos(tL), zL0 = (hr - 0.04) * Math.sin(tL);
         const xW1 = rCenter, zW1 = sgn * rArch;
         const xL1 = rCenter, zL1 = -sgn * rArch;
-        const xWm = (xW0 + xW1) * 0.5 + 0.075 * sc, zWm = (zW0 + zW1) * 0.5 + sgn * 0.045 * sc;
-        const xLm = (xL0 + xL1) * 0.5 + 0.04 * sc, zLm = (zL0 + zL1) * 0.5 - sgn * 0.03 * sc;
+        const xWm = (xW0 + xW1) * 0.5 + 0.055 * sc, zWm = (zW0 + zW1) * 0.5 + sgn * 0.025 * sc;
+        const xLm = (xL0 + xL1) * 0.5 + 0.055 * sc, zLm = (zL0 + zL1) * 0.5 - sgn * 0.025 * sc;
         const pts = [];
-        // Segment 1: windward nosecone skin -> windward tangent of bullnose crest
         for (let i = 0; i < NW; i++) {
           const u = i / NW, omt = 1 - u;
           pts.push([omt * omt * xW0 + 2 * omt * u * xWm + u * u * xW1, omt * omt * zW0 + 2 * omt * u * zWm + u * u * zW1]);
         }
-        // Segment 2: true semicircular rounded bullnose crest wrapping cleanly over the barrel & flap root
         for (let i = 0; i < NC; i++) {
           const a = (i / NC) * Math.PI;
           pts.push([rCenter + rArch * Math.sin(a), sgn * rArch * Math.cos(a)]);
         }
-        // Segment 3: leeward tangent of bullnose crest -> leeward nosecone skin
         for (let i = 0; i <= NL; i++) {
           const u = i / NL, omt = 1 - u;
           pts.push([omt * omt * xL1 + 2 * omt * u * xLm + u * u * xL0, omt * omt * zL1 + 2 * omt * u * zLm + u * u * zL0]);
         }
-        // Subtle base-tilt alignment at q=0 so the bottom of the cowl meets the tilted barrel & static aero cleanly
         const tiltBlend = (1 - q) * (1 - q);
         return pts.map(([x, z]) => {
-          const dyTilt = tiltBlend * (x - bx0) * Math.tan(tilt) * 0.55;
+          const dyTilt = tiltBlend * (x - bx0) * Math.tan(totTilt) * 0.65;
           return [x, yCenter + dyTilt, z];
         });
       };
@@ -2263,7 +2224,7 @@ function flap(group, a, y0, cr, ct, span, drop, rootR, tilt, label, kind = 'tile
           const [x, y, z] = ring[i];
           if (i > 0) arc += Math.hypot(x - ring[i - 1][0], z - ring[i - 1][2]);
           cPos.push(x, y, z);
-          cUv.push(arc / tileTex.w, (y - yBot) / tileTex.h);
+          cUv.push(arc / tileTex.w, (y - yBotRef) / tileTex.h);
         }
       }
       for (let j = 0; j < NY; j++) for (let i = 0; i < NA; i++) {
@@ -2277,8 +2238,8 @@ function flap(group, a, y0, cr, ct, span, drop, rootR, tilt, label, kind = 'tile
       cg.setIndex(cIdx); cg.computeVertexNormals();
       const cm = add(rg, cg, 's-flaps', 'tileSolid', label + ' · top aero cone');
       cm.material.side = THREE.DoubleSide;
-      // Solid dark underside closure plate at baseRing (q=0) sealing the cowl cleanly around the top of the barrel
-      const bPos = [bx0 - 0.05, yHoodBase, 0], bIdx = [];
+      // Solid dark underside closure plate at baseRing (q=0) sealing the cowl cleanly around the static aero & barrel
+      const bPos = [bx0 - 0.08, yHoodBase, 0], bIdx = [];
       for (let i = 0; i <= NA; i++) bPos.push(baseRing[i][0], baseRing[i][1], baseRing[i][2]);
       for (let i = 1; i <= NA; i++) bIdx.push(0, i, i + 1);
       const ubg = new THREE.BufferGeometry();
@@ -2287,27 +2248,27 @@ function flap(group, a, y0, cr, ct, span, drop, rootR, tilt, label, kind = 'tile
       const ubm = add(rg, ubg, 's-flaps', 'finDark', label + ' · top cone base');
       ubm.material.side = THREE.DoubleSide;
     }
-    // 5) Leeward side: 3 bare stainless-steel mechanical hinge assemblies bridging cleanly from nosecone across barrel to flap
+
+    // 5) Leeward side: 3 crisp bare stainless-steel mechanical hinge assemblies bridging static aero across barrel to flap
     {
-      const fracs = [0.06, 0.48, 0.88];
-      const zArm = -sgn * (halfT + 0.006);
+      const fracs = [0.06, 0.50, 0.90];
+      const zArm = -sgn * (halfT + 0.008);
       fracs.forEach((f, idxF) => {
-        const yL = f * cr;
-        const x0 = -0.18, x1 = xFlapRoot + 0.08, len = x1 - x0, xm = (x0 + x1) / 2;
+        const yL = f * cr, xMid = lerp(xHBot, xHTop, f) + barrelGap * 0.5;
         if (idxF === 1) {
-          const bay = add(inner, new THREE.BoxGeometry(0.18, 0.42, 0.08), 's-flaps', 'engineDark', label + ' · actuator bay');
-          bay.position.set(xBarrel - 0.14, yL, zArm);
+          const bay = add(inner, new THREE.BoxGeometry(0.22, 0.42, 0.08), 's-flaps', 'engineDark', label + ' · actuator bay');
+          bay.position.set(xMid - 0.14, yL, zArm); bay.rotation.z = dTilt;
           for (const dy of [-0.10, 0.10]) {
-            const pl = add(inner, new THREE.BoxGeometry(len, 0.055, 0.065), 's-flaps', 'steelNC', label + ' · hinge plate');
-            pl.position.set(xm, yL + dy, zArm);
+            const pl = add(inner, new THREE.BoxGeometry(0.46, 0.055, 0.065), 's-flaps', 'steelNC', label + ' · hinge plate');
+            pl.position.set(xMid + 0.02, yL + dy, zArm); pl.rotation.z = dTilt;
           }
-          const rod = add(inner, new THREE.BoxGeometry(len + 0.04, 0.07, 0.06), 's-flaps', 'steelNC', label + ' · control arm');
-          rod.position.set(xm + 0.02, yL, zArm);
+          const rod = add(inner, new THREE.BoxGeometry(0.50, 0.07, 0.06), 's-flaps', 'steelNC', label + ' · control arm');
+          rod.position.set(xMid + 0.04, yL, zArm); rod.rotation.z = dTilt;
         } else {
-          const strut = add(inner, new THREE.BoxGeometry(len, 0.08, 0.065), 's-flaps', 'steelNC', label + ' · hinge strut');
-          strut.position.set(xm, yL, zArm);
+          const strut = add(inner, new THREE.BoxGeometry(0.44, 0.08, 0.065), 's-flaps', 'steelNC', label + ' · hinge strut');
+          strut.position.set(xMid + 0.02, yL, zArm); strut.rotation.z = dTilt;
           const pin = add(inner, new THREE.CylinderGeometry(0.036, 0.036, 0.18, 10), 's-flaps', 'steelNC', label + ' · hinge pin');
-          pin.position.set(xFlapRoot - 0.01, yL, zArm);
+          pin.position.set(xMid + 0.15, yL, zArm); pin.rotation.z = dTilt;
         }
       });
     }
