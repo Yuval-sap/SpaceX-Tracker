@@ -525,13 +525,15 @@ function makeSteel() {
 }
 
 function makeTiles() {
-  const n = 18, W = 1024, hw = W / n, H = Math.round(n * 1.5 * hw / Math.sqrt(3)), rowH = H / n, r = rowH / 1.5, rnd = rng(5);
+  // 2048 px on desktop so the real-world ~6 mm (~2% of tile width) white ceramic crunch-wrap gap filler stays razor-thin and crisp
+  const n = 18, W = isMobile ? 1024 : 2048, sc = W / 1024, hw = W / n, H = Math.round(n * 1.5 * hw / Math.sqrt(3)), rowH = H / n, r = rowH / 1.5, rnd = rng(5);
   const cc = mkCanvas(W, H), rc = mkCanvas(W, H), bc = mkCanvas(W, H);
   const C = cc.getContext('2d'), Rg = rc.getContext('2d'), B = bc.getContext('2d');
-  C.fillStyle = 'rgb(9,9,10)'; C.fillRect(0, 0, W, H);           // grout
-  Rg.fillStyle = 'rgb(240,240,240)'; Rg.fillRect(0, 0, W, H);
-  B.fillStyle = 'rgb(55,55,55)'; B.fillRect(0, 0, W, H);
+  C.fillStyle = 'rgb(172,176,182)'; C.fillRect(0, 0, W, H);       // hair-thin off-white ceramic crunch-wrap gap filler (~6.5 mm)
+  Rg.fillStyle = 'rgb(242,242,242)'; Rg.fillRect(0, 0, W, H);
+  B.fillStyle = 'rgb(95,95,95)'; B.fillRect(0, 0, W, H);
   const hex = (ctx, cx, cy, rr) => { ctx.beginPath(); for (let k = 0; k < 6; k++) { const a = Math.PI / 6 + k * Math.PI / 3, x = cx + rr * Math.cos(a), y = cy + rr * Math.sin(a); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.closePath(); ctx.fill(); };
+  const gapPx = 0.68 * sc, bevPx = 4.2 * sc;
   for (let row = 0; row < n; row++) for (let col = 0; col < n; col++) {
     const cx = col * hw + (row % 2 ? hw / 2 : 0), cy = row * rowH;
     // near black (per photos); the variation between tiles and the sheen come from the light, not a grey base colour
@@ -539,10 +541,10 @@ function makeTiles() {
     for (const dx of [-W, 0, W]) for (const dy of [-H, 0, H]) {
       const x = cx + dx, y = cy + dy;
       if (x < -hw || x > W + hw || y < -hw || y > H + hw) continue;
-      C.fillStyle = `rgb(${v + tint | 0},${v | 0},${v - 1 | 0})`; hex(C, x, y, r - 1.5);
-      Rg.fillStyle = `rgb(${rv},${rv},${rv})`; hex(Rg, x, y, r - 1.5);
-      B.fillStyle = 'rgb(150,150,150)'; hex(B, x, y, r - 1.5);
-      B.fillStyle = 'rgb(168,168,168)'; hex(B, x, y, r - 4.5);
+      C.fillStyle = `rgb(${v + tint | 0},${v | 0},${v - 1 | 0})`; hex(C, x, y, r - gapPx);
+      Rg.fillStyle = `rgb(${rv},${rv},${rv})`; hex(Rg, x, y, r - gapPx);
+      B.fillStyle = 'rgb(150,150,150)'; hex(B, x, y, r - gapPx);
+      B.fillStyle = 'rgb(168,168,168)'; hex(B, x, y, r - bevPx);
     }
   }
   const tileW = n * 0.32;
@@ -859,7 +861,7 @@ function makeNoseTiles(prof, arc) {
   const hr = rng(5), hullShade = new Float32Array(18 * 18 * 4);
   for (let row = 0; row < 18; row++) for (let col = 0; col < 18; col++) { const v = 24 + hr() * 8, tint = hr() * 2, rv = 95 + hr() * 40 | 0; hullShade.set([v, tint, rv, 0], (row * 18 + col) * 4); }
   const shadeTex = new THREE.DataTexture(hullShade, 18, 18, THREE.RGBAFormat, THREE.FloatType); shadeTex.needsUpdate = true;
-  const grout = TWm / 2 * 0.046, bevel = TWm / 2 * 0.137;         // same proportions as the hull tiles (makeTiles)
+  const grout = TWm / 2 * 0.0205, bevel = TWm / 2 * 0.125;        // real ~6.5 mm (~2% of tile width) ceramic gap filler matching makeTiles
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uS: { value: S }, uP: { value: P }, uRows: { value: rs.length }, uMode: { value: 0 },
@@ -924,12 +926,12 @@ void main(){
   float inTile = smoothstep(uGrout - aa, uGrout + aa, e), inTop = smoothstep(uBevel - aa, uBevel + aa, e);
   if (uMode == 0) {
     float v = tv, tint = tt;                                        // = makeTiles
-    vec3 c = mix(vec3(9.0, 9.0, 10.0), vec3(v + tint, v, v - 1.0), inTile) / 255.0;
+    vec3 c = mix(vec3(172.0, 176.0, 182.0), vec3(v + tint, v, v - 1.0), inTile) / 255.0;
     // exact sRGB decode (a plain 2.2 power is far too dark at these near-black values), like the hull's canvas texture
     vec3 lin = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
     gl_FragColor = vec4(lin, 1.0);                  // linear; the sRGB target encodes it
   } else {
-    float bump = mix(55.0, mix(150.0, 168.0, inTop), inTile), rough = mix(240.0, tr, inTile);
+    float bump = mix(95.0, mix(150.0, 168.0, inTop), inTile), rough = mix(242.0, tr, inTile);
     gl_FragColor = vec4(bump / 255.0, rough / 255.0, 0.0, 1.0);
   }
 }`,
