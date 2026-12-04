@@ -8675,6 +8675,7 @@
             const all = readStoredTimelines(); all[missionId] = { title: data.title, slug: data.slug, postLaunchTimeline: data.postLaunchTimeline, orbitAltKm: data.orbitAltKm || null, at: Date.now() };
             const ids = Object.keys(all).sort((a, b) => (all[b].at || 0) - (all[a].at || 0)); ids.slice(200).forEach(k => delete all[k]);   // (the latest 200)
             try { localStorage.setItem(TIMELINES_STORE_KEY, JSON.stringify(all)); } catch (e) { }
+            rememberTimelineEnd(missionId, Math.max(...data.postLaunchTimeline.map(e => e.seconds || 0)));
         }
         // SpaceX's own timeline for a flight: kept on this device; else from the site's archive (spacex-timelines.json, every
         // mission's timeline as SpaceX published it, saved by the scheduled workflow - SpaceX takes many past pages down);
@@ -8877,18 +8878,48 @@
             const t = readLiveStatusAt()[String(missionId)];
             return !!t && t > sinceMs;
         }
-        // Starship: until 5 min after the last event of SpaceX's timeline (~9 h 50 m), 90 min without one.
-        // Falcon 9 / Falcon Heavy: a flat 75 minutes - their timelines end ~10 min in (SECO, booster landing),
-        // long before the webcast does (Starlink deploy is about an hour in); leaving the hero earlier only
-        // when the API reports the outcome (see processLaunchData / setupHeroBanner).
-        function missionInFlightWindowMs(m) {
-            if (!(m && m.category === 'starship')) return 75 * 60 * 1000;
+        function missionTimelineEndSec(m) {
+            if (!m) return 0;
             const e = m.id ? readTimelineEnds()[m.id] : null;
-            if (e && e.endSec > 0) return e.endSec * 1000 + TIMELINE_TAIL_MS;
-            return 90 * 60 * 1000;
+            if (e && e.endSec > 0) return e.endSec;
+            const stored = m.id ? readStoredTimelines()[m.id] : null;
+            if (stored && stored.postLaunchTimeline && stored.postLaunchTimeline.length) {
+                return Math.max(...stored.postLaunchTimeline.map(x => x.seconds || 0));
+            }
+            if (realMissionTimelineData && realMissionTimelineData.postLaunchTimeline && realMissionTimelineData.postLaunchTimeline.length &&
+                realTimelineMatchesMission(m.patchTagName || m.name || '')) {
+                return Math.max(...realMissionTimelineData.postLaunchTimeline.map(x => x.seconds || 0));
+            }
+            return 0;
         }
-        // the API has reported how a (non-Starship) flight ended - success or failure - so it can leave the hero
-        const apiReportedOutcome = m => !!m && m.category !== 'starship' && (m.launchSuccess === true || m.launchSuccess === false);
+        // Starship: until 5 min after the last event of SpaceX's timeline (~9 h 50 m), 90 min without one.
+        // Falcon 9 / Falcon Heavy: at least 75 minutes (ordinary Starlink timelines end ~10 min in, long before
+        // deploy), extended to 5 min after SpaceX's last timeline event whenever a longer multi-burn mission
+        // publishes one (e.g., CHORUS runs past T+02:01:18 through SES-3 and final payload deploys).
+        function missionInFlightWindowMs(m) {
+            const endSec = missionTimelineEndSec(m);
+            if (m && m.category === 'starship') {
+                return endSec > 0 ? endSec * 1000 + TIMELINE_TAIL_MS : 90 * 60 * 1000;
+            }
+            const baseMs = 75 * 60 * 1000;
+            return endSec > 0 ? Math.max(baseMs, endSec * 1000 + TIMELINE_TAIL_MS) : baseMs;
+        }
+        // the API has reported how a (non-Starship) flight ended - success or failure - so it can leave the hero;
+        // if the API marks "Success" early while SpaceX's official timeline still has scheduled events remaining
+        // (e.g., multi-deploy missions like CHORUS before SES-3 / late payload deploys), keep it in the hero until
+        // 5 min after the final timeline event. Failures always end immediately.
+        function apiReportedOutcome(m, nowMs) {
+            if (!m || m.category === 'starship') return false;
+            if (m.launchSuccess === false) return true;
+            if (m.launchSuccess !== true) return false;
+            const endSec = missionTimelineEndSec(m);
+            if (endSec > 0 && m.date) {
+                const t0 = new Date(m.date).getTime();
+                const now = nowMs != null ? nowMs : Date.now();
+                if (!isNaN(t0) && now >= t0 && now - t0 < endSec * 1000 + TIMELINE_TAIL_MS) return false;
+            }
+            return true;
+        }
         // the source's copy of this launch was last updated before liftoff - it knows nothing of what happened since
         function sourceSilentSinceLiftoff(m, launchMs) {
             const u = Date.parse((m && m.sourceUpdatedAt) || '');
@@ -24382,8 +24413,8 @@
                     // Window is still live and the source has not reported flight — keep this
                     // as upcoming even if `net` (window open) is already in the past.
                     isPast = false;
-                } else if (diff >= 0 && apiReportedOutcome(m)) {
-                    // Falcon 9 / Heavy: the API already says how it ended - no need to wait out the 75 minutes
+                } else if (diff >= 0 && apiReportedOutcome(m, now.getTime())) {
+                    // Falcon 9 / Heavy: the API already says how it ended (and SpaceX's timeline has no events left)
                     isPast = true;
                 } else if (flyingNow && diff > flightWindowMs) {
                     isPast = true;
@@ -27222,6 +27253,7 @@
             heroWindowEl.replaceChildren(timeEl, ` (${dict.instantLaunchWindow || LAUNCH_LABEL_I18N.en.instantLaunchWindow})`);
         }
 
+        const heroPastTimelineChecked = new Set();
         function setupHeroBanner() {
             const heroBanner = document.getElementById('hero-banner');
 
@@ -27256,6 +27288,21 @@
                 if (confirmedFlew && !apiReportedOutcome(mostRecentPast) && sinceLaunchMs >= 0 && sinceLaunchMs <= graceMs) {
                     nextLaunch = Object.assign({}, mostRecentPast, { status: 'In Progress' });
                     nextUpcoming = dbMissions.length > 0 ? dbMissions[0] : null;
+                } else if (confirmedFlew && mostRecentPast.launchSuccess !== false && sinceLaunchMs >= 0 && sinceLaunchMs <= 6 * 3600 * 1000 &&
+                    !missionTimelineEndSec(mostRecentPast) && mostRecentPast.id && !heroPastTimelineChecked.has(mostRecentPast.id)) {
+                    // Cold-load / fresh-device safety net: a multi-hour Falcon mission (like CHORUS at T+01:30)
+                    // may already sit in rawPastMissions before this device has cached SpaceX's timeline end.
+                    heroPastTimelineChecked.add(mostRecentPast.id);
+                    timelineForMission(mostRecentPast).then(tl => {
+                        if (!tl || !tl.postLaunchTimeline || !tl.postLaunchTimeline.length) return;
+                        const endSec = Math.max(...tl.postLaunchTimeline.map(x => x.seconds || 0));
+                        const elapsedMs = Date.now() - new Date(mostRecentPast.date).getTime();
+                        if (endSec > 0 && elapsedMs >= 0 && elapsedMs < endSec * 1000 + TIMELINE_TAIL_MS) {
+                            setupHeroBanner();
+                            upcomingForGrid = dbMissions.filter(m => m.id !== currentHeroMissionId);
+                            filterMissions();
+                        }
+                    }).catch(() => { });
                 }
             }
 
