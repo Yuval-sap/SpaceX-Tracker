@@ -1784,10 +1784,10 @@ let SLOT = null;
   const y0 = S0 + 28.4, y1 = S0 + 39.9, d0 = ringY(60) - 0.95 + 0.35, d1 = ringY(60) + 0.35 + 0.05, DA = 1.5, DC = LEEWARD;
   const HALF_S = R * DA / 2, HALF_Y = (d1 - d0) / 2, YC = (d0 + d1) / 2, CR = 0.42;
   // signed distance-style test for a rounded rectangle in (arc length, height) around the slot center
-  const inSlot = (th, y) => {
+  const inSlot = (th, y, pad = 0) => {
     const sArc = R * Math.atan2(Math.sin(th - DC), Math.cos(th - DC));
     const qx = Math.abs(sArc) - (HALF_S - CR), qy = Math.abs(y - YC) - (HALF_Y - CR);
-    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) < CR;
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) < CR + pad;
   };
   const MW = 2048, MH = 1024, c = mkCanvas(MW, MH), g = c.getContext('2d'), img = g.createImageData(MW, MH);
   for (let r = 0; r < MH; r++) {
@@ -1798,7 +1798,7 @@ let SLOT = null;
   const mask = new THREE.CanvasTexture(c);
   // shell UVs are scaled for the steel texture (v * h/TEXM + y0/TEXM); undo that for the mask
   mask.repeat.set(1, TEXM / (y1 - y0)); mask.offset.set(0, -y0 / (y1 - y0));
-  SLOT = { mask };
+  SLOT = { mask, inSlot };
   const shellOf = (r, kind, label) => {
     const geo = cylG(r, r, y0, y1, 192, true); scaleUV(geo, 1, (y1 - y0) / TEXM, 0, y0 / TEXM);
     const m = add(sPay, geo, 's-payload', kind, label); m.userData.maskFn = (th, y) => !inSlot(th, y); return m;
@@ -2939,10 +2939,10 @@ function serialCanvas(text, upward = false) {
       g.fillStyle = '#3a3d42';
       for (let x = 0.6, k = 0; ux(x) < W; x += 1.7, k++) for (const y of [1.5, 2.6]) { const cx = ux(x + (k % 2) * 0.4), cy = py(y + (k % 3) * 0.12); g.fillRect(cx - 6, cy - 1.5, 12, 3); g.fillRect(cx - 1.5, cy - 6, 3, 12); }
     }, 'Aft skirt stiffeners', 1.4);
-    // 2. the small bolt heads all over the steel side: short columns of dots (a fine texture over the steel, darkening it
-    // only a touch from far away - the mipmaps blend the dots out)
+    // 2. the small spot-weld / stringer fastener dots all over the bare stainless steel side (tanks, full payload bay
+    //    around/above the Pez door, and tapered nosecone steel up to the black nose collar — per Ship 42/44 photos)
     {
-      const y0 = S0 + 5.65, y1 = ringY(59) - 0.6, half = 1.42, r = R + 0.012, arcM = 2 * half * r;
+      const y0 = S0 + 5.65, y1 = NOSE0, half = 1.42, r = R + 0.012, arcM = 2 * half * r;
       const W = 2048, H = 2048, c = mkCanvas(W, H), g = c.getContext('2d');
       const repX = Math.round(arcM / 3), repY = Math.round((y1 - y0) / 3), cw = W / 3, ch = H / 3;   // one 3 x 3 m tile, repeated
       let sd = 42; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
@@ -2954,10 +2954,64 @@ function serialCanvas(text, upward = false) {
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(repX, repY);
       const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, metalness: 0.3, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1 });
       mat.clippingPlanes = CLIPS; mat.clipIntersection = true;
-      for (const [grp, a0, a1] of [[sLox, y0, S0 + 19], [sCh4, S0 + 19, S0 + 28.4], [sPay, S0 + 28.4, y1]]) {
+      // Straight tank sections (LOX & CH4)
+      for (const [grp, a0, a1] of [[sLox, y0, S0 + 19], [sCh4, S0 + 19, S0 + 28.4]]) {
         const geo = new THREE.CylinderGeometry(r, r, a1 - a0, 192, 1, true, LEEWARD - half, 2 * half); geo.translate(0, (a0 + a1) / 2, 0);
         scaleUV(geo, 1, (a1 - a0) / (y1 - y0), 0, (a0 - y0) / (y1 - y0));
-        const m = new THREE.Mesh(geo, mat); m.renderOrder = 1; m.userData.part = grp === sPay ? 's-payload' : 's-tanks'; grp.add(m);
+        const m = new THREE.Mesh(geo, mat); m.renderOrder = 1; m.userData.part = 's-tanks'; grp.add(m);
+      }
+      // Full payload bay (S0 + 28.4 .. NOSE0), cleanly masking out the Pez door opening + doubler collar
+      {
+        const a0 = S0 + 28.4, a1 = NOSE0, NX = 192, NY = 72;
+        const pos = [], uv = [], idx = [];
+        for (let j = 0; j <= NY; j++) {
+          const fy = j / NY, y = lerp(a0, a1, fy), v = (y - y0) / (y1 - y0);
+          for (let i = 0; i <= NX; i++) {
+            const fx = i / NX, th = LEEWARD - half + 2 * half * fx;
+            pos.push(Math.sin(th) * r, y, Math.cos(th) * r);
+            uv.push(fx, v);
+          }
+        }
+        const masked = (i, j) => {
+          const th = LEEWARD - half + 2 * half * (i / NX), y = lerp(a0, a1, j / NY);
+          return SLOT && SLOT.inSlot && SLOT.inSlot(th, y, 0.14);
+        };
+        for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+          if (masked(i, j) || masked(i + 1, j) || masked(i, j + 1) || masked(i + 1, j + 1)) continue;
+          const p0 = j * (NX + 1) + i, p1 = p0 + NX + 1;
+          idx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        geo.setIndex(idx); geo.computeVertexNormals();
+        const m = new THREE.Mesh(geo, mat); m.renderOrder = 1; m.userData.part = 's-payload'; sPay.add(m);
+      }
+      // Tapered stainless-steel nosecone section (NOSE0 .. NOSE0 + 7.45, tucked cleanly beneath the +0.04 black collar & tiles)
+      {
+        const NX = 128, NY = 36, yN1 = NOSE0 + 7.45;
+        const pos = [], uv = [], idx = [];
+        let sArc = 0, prevR = noseR(0), prevY = NOSE0;
+        for (let j = 0; j <= NY; j++) {
+          const fy = j / NY, y = lerp(NOSE0, yN1, fy), rn = noseR(y - NOSE0);
+          if (j > 0) sArc += Math.hypot(rn - prevR, y - prevY);
+          prevR = rn; prevY = y;
+          const rOff = rn + 0.012, v = 1 + sArc / (y1 - y0);
+          for (let i = 0; i <= NX; i++) {
+            const fx = i / NX, th = LEEWARD - half + 2 * half * fx;
+            pos.push(Math.sin(th) * rOff, y, Math.cos(th) * rOff);
+            uv.push(fx, v);
+          }
+        }
+        for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+          const p0 = j * (NX + 1) + i, p1 = p0 + NX + 1;
+          idx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        geo.setIndex(idx); geo.computeVertexNormals();
+        const m = new THREE.Mesh(geo, mat); m.renderOrder = 1; m.userData.part = 's-nose'; sNose.add(m);
       }
     }
     // 1. two plates with red covers between the raceways, at the band (umbilical / fill ports, per photos)
