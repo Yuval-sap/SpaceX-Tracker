@@ -385,7 +385,7 @@ const REAL_ORBIT = await (async () => {
     return out;
   } catch (e) { return null; }
 })();
-const INC = REAL_ORBIT ? REAL_ORBIT.inc : inclination();
+const INC = REAL_ORBIT ? REAL_ORBIT.inc : (isFinite(cfg.orbitIncDeg) && cfg.orbitIncDeg > 0 && cfg.orbitIncDeg <= 120 && orbitKind !== 'GTO' && orbitKind !== 'MEO') ? +cfg.orbitIncDeg : inclination();
 function azimuthFor(inc) {
   if (inc == null) return 97;                                   // Starship from Starbase: east, a touch south
   const s = Math.cos(inc * Math.PI / 180) / Math.cos(PAD.lat * Math.PI / 180);
@@ -664,20 +664,19 @@ const ASC = [[-1, 0, 0], [0, 0, 0], [10, 0.14, 0], [20, 0.65, 0.02], [30, 1.55, 
   [60, 8.0, 2.35], [72, 12.0, 4.6], [90, 20.5, 11.5], [120, 39.5, 36.5], [135, 53.0, 58.0], [145, 64.0, 76.5],
   [160, 78, 108], [176, 94, 145], [210, 118, 228], [250, 138, 340], [300, 156, 505], [350, 170, 710], [400, 180, 955], [450, 186, 1250], [490, 190, 1520], [530, 195, 1815]];
 const ascAltB = monotone(ASC, 1), ascDrB = monotone(ASC, 2);
-// the orbit's altitude as SpaceX published it for this flight (the mission page's own text), when it did
-const OFFICIAL_ALT = REAL_ORBIT && REAL_ORBIT.alt >= 140 && REAL_ORBIT.alt <= 700 ? REAL_ORBIT.alt : isFinite(cfg.orbitAltKm) && cfg.orbitAltKm >= 140 && cfg.orbitAltKm <= 600 && (VEH === 'ss' || orbitKind === 'LEO' || orbitKind === 'SSO' || orbitKind === 'ISS') ? +cfg.orbitAltKm : null;
-// Starship to orbit as SpaceX flies it (its Flight 15 page: "insert into a passively safe suborbital trajectory ...
-// after raising to an orbital altitude" of ~275 km): engine cutoff ~190 km up leaves it on an ellipse whose low point
-// is inside the air (left alone, it comes back down), still climbing; it coasts up to the ellipse's high point - the
-// published altitude - and the orbital insertion burn there raises the low point, making the orbit round. The
-// ellipse is solved so its high point falls in the middle of that burn; the burn adds exactly the speed missing.
-// (Flight 15's webcast: 153 km at T+7:31, 166 km at cutoff ~T+8:30, then coasting up to 187 km by T+10:30)
+// the orbit's altitude as published for this flight (CelesTrak post-launch, SpaceX mission page, or Launch Library description)
+const OFFICIAL_ALT = REAL_ORBIT && REAL_ORBIT.alt >= 140 && REAL_ORBIT.alt <= 1500 ? REAL_ORBIT.alt : isFinite(cfg.orbitAltKm) && cfg.orbitAltKm >= 140 && cfg.orbitAltKm <= 1500 && (VEH === 'ss' || orbitKind === 'LEO' || orbitKind === 'SSO' || orbitKind === 'ISS') ? +cfg.orbitAltKm : null;
+// Orbital transfer ellipse between SECO-1 and SES-2 (Starship's passively-safe suborbital insertion OR Falcon 9 / Heavy
+// 2-burn Hohmann transfer to a higher LEO/SSO target like 600 km CHORUS): engine cutoff at BASE_SECO_ALT leaves the
+// stage on an ellipse whose apogee equals OFFICIAL_ALT right at the midpoint of SES-2, where the circularization burn
+// adds the exact missing dv to circularize at OFFICIAL_ALT before payload deployment.
 const SS_SECO_ALT = 165;
+const BASE_SECO_ALT = VEH === 'ss' ? SS_SECO_ALT : orbitKind === 'ISS' ? 200 : orbitKind === 'SSO' ? 215 : isStarlink ? 185 : 195;
 // (still climbing at cutoff, so it coasts up to its high point - ~200 km on a suborbital flight; 195 on Flight 12)
 const SS_VR = VEH === 'ss' ? 0.08 : 0.03;
 let SS_INSERT = null;                                            // { vh, vr, dv } km/s, rp km: the climb to orbit on an ellipse
-if (VEH === 'ss' && OFFICIAL_ALT && OFFICIAL_ALT > SS_SECO_ALT + 5 && A.s2.ses2 != null && A.s2.seco2 != null && A.s2.seco2 > A.s2.ses2) {
-  const r0 = RE + SS_SECO_ALT, ra = RE + OFFICIAL_ALT, tGoal = (A.s2.ses2 + A.s2.seco2) / 2 - seco1;
+if (OFFICIAL_ALT && OFFICIAL_ALT > BASE_SECO_ALT + (VEH === 'ss' ? 5 : 35) && A.s2.ses2 != null && A.s2.seco2 != null && A.s2.seco2 > A.s2.ses2) {
+  const r0 = RE + BASE_SECO_ALT, ra = RE + OFFICIAL_ALT, tGoal = (A.s2.ses2 + A.s2.seco2) / 2 - seco1;
   const ell = (rp) => {                                          // from r0 on the way up to the high point: time, speeds
     const a = (ra + rp) / 2, e = (ra - rp) / (ra + rp), pp = a * (1 - e * e);
     const nu = Math.acos(Math.max(-1, Math.min(1, (pp / r0 - 1) / e))), E = 2 * Math.atan(Math.sqrt((1 - e) / (1 + e)) * Math.tan(nu / 2));
@@ -689,9 +688,13 @@ if (VEH === 'ss' && OFFICIAL_ALT && OFFICIAL_ALT > SS_SECO_ALT + 5 && A.s2.ses2 
     for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (ell(m).t > tGoal) hi = m; else lo = m; }
     const sol = ell((lo + hi) / 2);
     SS_INSERT = { vh: sol.vh, vr: sol.vr, dv: Math.sqrt(MU / ra) - sol.va, rp: (lo + hi) / 2 - RE };
+  } else if (VEH !== 'ss' && tGoal >= ell(hi).t && tGoal < ell(hi).t * 1.45) {
+    // SES-2 occurs right around/slightly past a pure horizontal Hohmann half-period: inject horizontally at perigee r0
+    const a = (r0 + ra) / 2, vp = Math.sqrt(MU * (2 / r0 - 1 / a)), va = Math.sqrt(MU * (2 / ra - 1 / a));
+    SS_INSERT = { vh: vp, vr: 0, dv: Math.sqrt(MU / ra) - va, rp: BASE_SECO_ALT };
   }
 }
-const secoAlt = SS_INSERT ? SS_SECO_ALT : OFFICIAL_ALT ?? (VEH === 'ss' ? SS_SECO_ALT : orbitKind === 'ISS' ? 200 : orbitKind === 'SSO' ? 215 : isStarlink ? 185 : 195);
+const secoAlt = SS_INSERT ? BASE_SECO_ALT : OFFICIAL_ALT ?? BASE_SECO_ALT;
 // (a Falcon Heavy: its side boosters let go at about the height a Falcon 9 stages at - 128 s into the base profile)
 const ascW = warp(VEH === 'fh' ? [[0, 0], [128, beco], [145, meco], [530, seco1]] : [[0, 0], [145, meco], [530, seco1]]);
 const rPre = VEH === 'fh' ? 128 / beco : 145 / meco, rMid = VEH === 'fh' ? 17 / (meco - beco) : rPre;   // base seconds per real second
