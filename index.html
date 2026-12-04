@@ -9092,16 +9092,24 @@
             if (titleCore.length >= 4 && !GENERIC_CMS_TITLE_CORES.test(titleCore) &&
                 (b.includes(titleCore) || titleCore.includes(b))) return true;
             // SpaceX often prepends the customer name in the CMS title ("MDA Space – MDA CHORUS
-            // Mission") while Launch Library only lists "Falcon 9 | CHORUS". Compare the mission
-            // part after "|" as whole words against titleCore, requiring identical numeric tokens
-            // so an unnumbered name can never match a numbered follow-up flight (e.g. CHORUS 2).
-            const payloadCore = String(missionName).includes('|')
-                ? normalizeForMatch(String(missionName).split('|').pop())
+            // Mission") while Launch Library only lists "Falcon 9 | CHORUS", or inserts a generic
+            // filler word between the family name and number ("OneWeb Launch 21 Mission" vs
+            // "Falcon 9 | OneWeb 21"). Compare the mission part after "|" (without trailing
+            // parenthetical notes) as whole words against titleCore after stripping filler words
+            // (launch/flight/mission) from both, requiring identical numeric tokens and a real
+            // non-generic word so an unnumbered or different-numbered flight can never falsely match.
+            const payloadRaw = String(missionName).replace(/\s*\([^)]*\)\s*$/, '');
+            const payloadCore = payloadRaw.includes('|')
+                ? normalizeForMatch(payloadRaw.split('|').pop())
                 : '';
-            if (payloadCore.length >= 5 && !GENERIC_CMS_TITLE_CORES.test(payloadCore) &&
-                !GENERIC_SLUG_WORDS.test(payloadCore) && titleCore &&
-                (titleCore.match(/\d+/g) || []).join(',') === (payloadCore.match(/\d+/g) || []).join(',') &&
-                (' ' + titleCore + ' ').includes(' ' + payloadCore + ' ')) return true;
+            const stripMissionFiller = s => s.replace(/\b(launch|flight|mission)\b/g, ' ').replace(/\s+/g, ' ').trim();
+            const titleClean = stripMissionFiller(titleCore);
+            const payloadClean = stripMissionFiller(payloadCore);
+            if (payloadClean.length >= 5 && /[a-z]{3,}/.test(payloadClean) &&
+                !GENERIC_CMS_TITLE_CORES.test(payloadClean) &&
+                !GENERIC_SLUG_WORDS.test(payloadClean) && titleClean &&
+                (titleClean.match(/\d+/g) || []).join(',') === (payloadClean.match(/\d+/g) || []).join(',') &&
+                (' ' + titleClean + ' ').includes(' ' + payloadClean + ' ')) return true;
             // Opaque family slugs ("mpower-f") share no substring with "O3b mPOWER 11-13".
             if (/\bmpower\b/.test(slugN) && /\bmpower\b/.test(b)) return true;
             // SDA's flights: an abbreviated slug ("sda-t1tl-a" = Tranche 1 Transport Layer A) and a title that names
