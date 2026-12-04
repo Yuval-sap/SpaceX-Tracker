@@ -614,7 +614,18 @@ let sectionScope = null;             // part id whose stretch the auto cutaway o
 
 const MAKERS = {
   steel: () => new THREE.MeshStandardMaterial({ color: 0xffffff, map: steelTex.map, roughnessMap: steelTex.rough, bumpMap: steelTex.bump, bumpScale: 1.6, metalness: 1, roughness: 1, side: THREE.DoubleSide }),
-  steelMatte: () => new THREE.MeshStandardMaterial({ color: 0xffffff, map: steelTex.map, roughnessMap: steelTex.rough, metalness: 1, roughness: 1.9, side: THREE.DoubleSide }),
+  steelMatte: () => {
+    // Clean uniform brushed stainless steel for the recessed Pez plug door (no weld bands or heat-discoloration blotches)
+    const W = 512, H = 256, c = mkCanvas(W, H), g = c.getContext('2d'), r = rng(29);
+    g.fillStyle = '#c4c8cf'; g.fillRect(0, 0, W, H);
+    for (let k = 0; k < 1400; k++) {
+      const y = r() * H, x = r() * W, l = 40 + r() * 180, a = 0.014 + r() * 0.022;
+      g.fillStyle = r() < 0.5 ? `rgba(255,255,255,${a})` : `rgba(45,50,58,${a})`;
+      g.fillRect(x, y, l, 1); if (x + l > W) g.fillRect(x - W, y, l, 1);
+    }
+    const t = toTex(c, true);
+    return new THREE.MeshStandardMaterial({ color: 0xffffff, map: t, metalness: 0.92, roughness: 0.48, side: THREE.DoubleSide });
+  },
   steelSlot: () => new THREE.MeshStandardMaterial({ color: 0xffffff, map: steelTex.map, roughnessMap: steelTex.rough, bumpMap: steelTex.bump, bumpScale: 1.6, alphaMap: SLOT.mask, alphaTest: 0.5, metalness: 1, roughness: 1, side: THREE.DoubleSide }),
   darkSlot: () => new THREE.MeshStandardMaterial({ color: 0x2a2c30, alphaMap: SLOT.mask, alphaTest: 0.5, metalness: 0.6, roughness: 0.55, side: THREE.DoubleSide }),
   steelNC: () => new THREE.MeshStandardMaterial({ color: 0xe6e8ec, map: steelTex.map, roughnessMap: steelTex.rough, metalness: 1, roughness: 0.9 }),

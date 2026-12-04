@@ -2681,13 +2681,17 @@ const padStruct = addStructure(padFixed, g => {
       const matYel = new THREE.MeshStandardMaterial({ color: 0xe2b72c, roughness: 0.6 });
       for (const [w, d, x, z] of [[12, 0.12, 0, 6], [12, 0.12, 0, -6], [0.12, 12, 6, 0], [0.12, 12, -6, 0]]) put(box(w, 1.1, d, matYel, x, 2.75, z));
     };
-    const crewArm = (x0, y) => {
-      const len = -x0 - 3.4, cx = x0 + len / 2;
-      put(box(len, 4.2, 4.4, matWhiteSt, cx, y, -0.6));
-      put(box(len - 2, 1.3, 0.1, new THREE.MeshStandardMaterial({ color: 0x15181d, metalness: 0.5, roughness: 0.25 }), cx + 1, y + 0.5, 1.65));
-      put(box(len, 0.35, 4.6, matGreySt, cx, y - 2.2, -0.6));
+    // Crew Access Arm (CAA) on its tower hinge: pivoted cleanly away to the side for launch (retracted at T-42:00 on
+    // Crew Dragon flights, and parked retracted throughout all satellite fairing / Cargo Dragon launches).
+    const crewArm = (hx, y, hz, len, rotY) => {
+      const piv = new THREE.Group(), cx = len / 2;
+      piv.add(box(len, 4.2, 4.4, matWhiteSt, cx, 0, 0));
+      piv.add(box(len - 2, 1.3, 0.1, new THREE.MeshStandardMaterial({ color: 0x15181d, metalness: 0.5, roughness: 0.25 }), cx + 1, 0.5, 2.25));
+      piv.add(box(len, 0.35, 4.6, matGreySt, cx, -2.2, 0));
       const hood = new THREE.Mesh(new THREE.CylinderGeometry(2.0 * VS, 2.2 * VS, 2.4 * VS, 18, 1, true), new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.85, side: THREE.DoubleSide }));
-      hood.rotation.z = Math.PI / 2; hood.position.set(-2.4 * VS, y * VS, -0.6 * VS); put(hood);
+      hood.rotation.z = Math.PI / 2; hood.position.set((len + 1.0) * VS, 0, 0); piv.add(hood);
+      piv.position.set(hx * VS, y * VS, hz * VS); piv.rotation.y = rotY;
+      return put(piv);
     };
     // (the hardstand, the ramps and the roads are the aerial imagery itself, under all this)
     // the flame trench: an open slot in the hardstand the exhaust is turned down into
@@ -2699,10 +2703,10 @@ const padStruct = addStructure(padFixed, g => {
     if (site === '39A') {
       trench(12, 60, -1);
       // the fixed service structure west of the rocket: the grey shuttle-era tower, its lightning mast, and the crew
-      // access arm out to Dragon's hatch (a white enclosed walkway)
+      // access arm swung back to the south side for launch
       tower(12, 80, -24, -4); put(box(14, 3, 14, matGreySt, -24, 81.5, -4));
       const ms = new THREE.Mesh(new THREE.CylinderGeometry(0.4 * VS, 1.4 * VS, 32 * VS, 8), matGreySt); ms.position.set(-24 * VS, 99 * VS, -4 * VS); put(ms);
-      crewArm(-18, 66.4);
+      crewArm(-18, 66.4, -0.6, 14.6, -1.24);
       for (const [x, z] of [[-150, -170], [150, -160]]) wire([-24, 115, -4], [x, 2, z]);       // its catenary down to the anchors
       strongback();
       waterTower(77, -128, 52, 8);
@@ -2717,16 +2721,14 @@ const padStruct = addStructure(padFixed, g => {
       put(box(32, 0.3, 10, matHole, 18, 0.02, 0)); for (const sz of [-1, 1]) put(box(32, 2.2, 1.6, matGreySt, 18, 1.1, sz * 5.8));
       put(box(14, 8, 18, matGreySt, 33, 4, -6)); put(box(16, 0.6, 20, matGreySt, 33, 8.3, -6));
       // the crew access tower north of the rocket: a dark clad tower, open lattice on its south face, the white crew
-      // access arm high up reaching to the rocket, the lightning mast on top
+      // access arm swung back to the west side for launch, and the lightning mast on top
       {
         const matCat = new THREE.MeshStandardMaterial({ color: 0x1d2025, metalness: 0.3, roughness: 0.75, emissive: 0x0a0c10, emissiveIntensity: 0.5 });
         put(box(11, 80, 11, matCat, 0, 40, -21));
         put(lattice(11, 80, 2.4, 0, 40, -14.6));
         put(box(13, 1.2, 13, matCat, 0, 80.6, -21));
         const ms = new THREE.Mesh(new THREE.CylinderGeometry(0.35 * VS, 0.9 * VS, 16 * VS, 8), matGreySt); ms.position.set(0, 89 * VS, -21 * VS); put(ms);
-        const n0 = all.length; crewArm(-15.5, 69);                   // (built along x toward the rocket: turned to come from the north)
-        const arm = new THREE.Group(); all.slice(n0).forEach(m => { g.remove(m); arm.add(m); }); all.length = n0;
-        arm.rotation.y = -Math.PI / 2; put(arm);
+        crewArm(-3.2, 69, -14.0, 12.1, -Math.PI / 2 - 1.32);
       }
       // the four lightning towers (OpenStreetMap)
       // (photos: a galvanised lattice tapering from a wide foot to a slim top two-thirds up, the white mast above)
