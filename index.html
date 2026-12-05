@@ -2097,6 +2097,16 @@
             order: 1;
         }
 
+        /* Google Translate wraps translated text in <font dir="auto"> which overrides the
+           parent <span dir="rtl"> whenever a Hebrew/Arabic headline starts with an English
+           word like "SpaceX" or "NASA", throwing that word to the visual left end. Force
+           those injected <font> nodes back to RTL so sentence order stays intact. */
+        [dir="rtl"] #news-ticker-track font,
+        [dir="rtl"] #news-list font {
+            direction: rtl !important;
+            unicode-bidi: normal !important;
+        }
+
         /* Gated to (hover: hover) and (pointer: fine) - a touch device has no real mouse to
            naturally "unhover" after a tap, so without this gate, tapping a ticker item (e.g. to
            follow its link) left the animation permanently paused/"stuck" until the browser
@@ -23336,7 +23346,7 @@
             // Google Translate as before (renderNewsTickerTrack).
             if (WEATHER_OBS_URL) {
                 try {
-                    const res = await fetchWithTimeout(`${WEATHER_OBS_URL}/news`, { timeout: 8000 });
+                    const res = await fetchWithTimeout(`${WEATHER_OBS_URL}/news`, { timeout: 15000 });
                     const data = res.ok ? await res.json() : null;
                     const items = data && Array.isArray(data.items) ? data.items.filter(i => i && i.title && i.link) : [];
                     if (items.length) {
