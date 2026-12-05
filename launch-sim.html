@@ -247,7 +247,7 @@
   <div class="row scrub-row"><div class="scrubwrap"><div id="ticks" dir="ltr"></div><input id="scrub" type="range" min="-20" max="6000" step="1" value="-20" aria-label="Time"></div></div>
 </div>
 <div id="mpop" role="menu"></div>
-<div id="credit">Imagery: NASA Blue Marble (NASA EOSDIS GIBS) · USGS The National Map (USDA NAIP) · <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 &amp; 2017)</div>
+<div id="credit">Imagery: Esri World Imagery (Maxar, Earthstar Geographics) · NASA Blue Marble &amp; Black Marble (NASA EOSDIS GIBS)</div>
 
 <script>
 // Hand-written UI strings, one entry per language the main site offers (iw folded into he, zh-CN into zh).
@@ -2360,20 +2360,31 @@ function vehTexts() {
 // their own (the far side is culled). If a tile service does not answer, what is below simply stays.
 const GIBS = (z, y, x) => `https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/BlueMarble_ShadedRelief_Bathymetry/default/2004-08/500m/${z}/${y}/${x}.jpeg`;
 const BLACK_MARBLE = (z, y, x) => `https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/VIIRS_Black_Marble/default/2016-01-01/500m/${z}/${y}/${x}.png`;
+const ESRI = (z, y, x) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 const EOX = (z, y, x) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/${z}/${y}/${x}.jpg`;
-const gLevel = (z) => ({ id: 'g' + z, url: GIBS, z, span: 288 / Math.pow(2, z), res: 288 / Math.pow(2, z) * 111.32 / 512, land: 0 });
-const eLevel = (z) => ({ id: 'e' + z, url: EOX, z, span: 180 / Math.pow(2, z), res: 180 / Math.pow(2, z) * 111.32 / 256, land: 1 });
-const USGS = (z, y, x) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`;
-const uLevel = (z) => ({ id: 'u' + z, url: USGS, z, merc: true, us: true, src: 'u', span: 360 / Math.pow(2, z), res: 360 / Math.pow(2, z) * 111.32 * Math.cos(PAD.lat * DEG) / 256, land: 1 });
-const inUS = (lat, lon) => lat > 24 && lat < 50 && lon > -126 && lon < -65;
+const gLevel = (z) => ({ id: 'g' + z, url: GIBS, z, src: 'g', span: 288 / Math.pow(2, z), res: 288 / Math.pow(2, z) * 111.32 / 512, land: 0 });
+const eLevel = (z) => ({ id: 'e' + z, url: EOX, z, src: 'e', span: 180 / Math.pow(2, z), res: 180 / Math.pow(2, z) * 111.32 / 256, land: 1 });
+const sLevel = (z) => ({ id: 's' + z, url: ESRI, z, merc: true, src: 's', span: 360 / Math.pow(2, z), res: 360 / Math.pow(2, z) * 111.32 * Math.cos(PAD.lat * DEG) / 256, land: 1 });
 // Web Mercator: tile row of a latitude, and the latitude of a (fractional) row
 const mercRow = (lat, n) => (1 - Math.asinh(Math.tan(Math.max(-85, Math.min(85, lat)) * DEG)) / Math.PI) / 2 * n;
 const mercLat = (row, n) => Math.atan(Math.sinh(Math.PI * (1 - 2 * row / n))) / DEG;
-const LADDER = [gLevel(4), gLevel(5), gLevel(6), gLevel(7), eLevel(9), eLevel(10), eLevel(11), eLevel(12)].concat(MOBILE ? [uLevel(15)] : [eLevel(13), uLevel(15), uLevel(16)]);
-const TRACK = Object.assign(gLevel(4), { id: 'track' });          // the corridor's level: 18-degree tiles, 3.9 km a pixel
-const TILE_LEVELS = MOBILE ? 2 : 3, TILE_KEEP = MOBILE ? 110 : 230;
+// Single continuous, color-uniform global satellite pyramid (z=4 regional all the way down to sub-meter z=17 on desktop / z=16 mobile)
+// with NASA GIBS + Sentinel-2 kept as an automatic fallback if Esri is ever unreachable.
+const LADDER = [sLevel(4), sLevel(5), sLevel(6), sLevel(7), sLevel(8), sLevel(9), sLevel(10), sLevel(11), sLevel(12), sLevel(13), sLevel(14), sLevel(15), sLevel(16)].concat(MOBILE ? [] : [sLevel(17)]);
+const FALLBACK_LADDER = [gLevel(4), gLevel(5), gLevel(6), gLevel(7), eLevel(9), eLevel(10), eLevel(11), eLevel(12)].concat(MOBILE ? [] : [eLevel(13)]);
+const ANCHOR_IDXS = [0, 3, 6, 9, 11];                             // fixed backing levels so zooming never wipes out existing tiles
+const TRACK = Object.assign(sLevel(5), { id: 'track' });          // flight corridor: 11.25-degree Esri tiles, color-matched with zoom levels
+const TRACK_FALLBACK = Object.assign(gLevel(4), { id: 'track_g' });
+const TILE_KEEP = MOBILE ? 220 : 560, TILE_CONCURRENCY = MOBILE ? 8 : 14, TILE_UPLOAD_PER_FRAME = MOBILE ? 2 : 3;
+const lvRank = (lv) => {
+  if (lv.id === 'track' || lv.id === 'track_g') return 0;
+  const i = LADDER.indexOf(lv);
+  if (i >= 0) return 0.01 + i * 0.01;
+  const fi = FALLBACK_LADDER.indexOf(lv);
+  return fi >= 0 ? 0.005 + fi * 0.01 : 0.01;
+};
 earth.renderOrder = -20;
-const tiles = new Map();                                         // "level/y/x" -> { mesh, uOp, state, last }
+const tiles = new Map();                                         // "level/y/x" -> { mesh, uOp, state, last, midDir, pinned }
 const tileUni = {};                                              // level id -> the uniforms its tiles share
 const uniOf = (lv) => tileUni[lv.id] || (tileUni[lv.id] = { center: { value: new THREE.Vector3(1, 0, 0) }, fade: { value: new THREE.Vector2(9, 8) } });   // (9, 8: no fading - the corridor's)
 const tileLoader = new THREE.TextureLoader(); tileLoader.setCrossOrigin('anonymous');
@@ -2381,7 +2392,7 @@ const tileLoader = new THREE.TextureLoader(); tileLoader.setCrossOrigin('anonymo
 const bitmapLoader = typeof createImageBitmap === 'function' ? new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY' }).setCrossOrigin('anonymous') : null;
 const loadTileTex = (url, ok, _progress, fail) => bitmapLoader ? bitmapLoader.load(url, (bmp) => { const t = new THREE.Texture(bmp); t.flipY = false; t.needsUpdate = true; ok(t); }, undefined, fail) : tileLoader.load(url, ok, undefined, fail);
 let tileLoading = 0;
-const tileFails = { g: 0, e: 0, u: 0 }, tilesOff = { g: false, e: false, u: false };
+const tileFails = { g: 0, e: 0, s: 0 }, tilesOff = { g: false, e: false, s: false };
 const tileQueue = [];
 function tileGeometry(lv, y, x) {
   const sp = lv.span, seg = Math.max(2, Math.min(48, Math.ceil(sp / 0.4)));
@@ -2414,9 +2425,9 @@ function makeTile(lv, y, x) {
         vec3 n = normalize(vN);
         float d = dot(n, sunDir), dayMix = smoothstep(-0.12, 0.18, d), lit = clamp(d, 0.0, 1.0);
         vec3 day = texture2D(map, vUv).rgb;
-        // Sentinel-2: its open water gives way to the Blue Marble below, and its picture is darker than the Blue Marble's
+        // Satellite tiles: open water gives way to the specular ocean below so sun glint and horizon sky reflections remain seamless
         float water = land * smoothstep(0.008, 0.035, day.b - max(day.r, day.g));
-        // the darker water of the aerial photos near a coast, bluish and dark, gives way too (dark forest is greener, shade greyer)
+        // the darker water of aerial photos near a coast, bluish and dark, gives way too (dark forest is greener, shade greyer)
         water = max(water, land * step(day.r * 1.1, day.b) * step(day.g * 0.9, day.b) * (1.0 - smoothstep(0.16, 0.26, max(day.r, max(day.g, day.b)))));
         // and out at sea (the globe's own water map says so) the photos' green-blue shallows too - their edge, where a finer
         // picture's coverage ended or its water turned teal, was a jagged staircase against the even ocean beyond; the beach
@@ -2447,8 +2458,8 @@ function makeTile(lv, y, x) {
         // edge-on, and the same glow washed it all out white)
         rim *= smoothstep(0.004, 0.04, length(cameraPosition) - length(vW));
         col += vec3(0.3, 0.6, 1.0) * rim * 0.35 * smoothstep(-0.2, 0.4, d);
-        // the night side: a Blue Marble tile shows its own Black Marble city lights; a Sentinel-2 tile gives way to the
-        // lights below it. (The edge fades by distance, not by an angle's cosine.)
+        // the night side: Blue Marble tiles show Black Marble city lights; daytime satellite tiles fade out to reveal
+        // the high-resolution Black Marble city lights on the globe below.
         vec3 lights = texture2D(nightMap, vUv).rgb * vec3(1.0, 0.82, 0.55) * 1.7 * hasNight;
         col = mix(lights + day * 0.03, col, mix(1.0, dayMix, hasNight));
         col = mix(col, skyRef, seaRef);
@@ -2460,15 +2471,34 @@ function makeTile(lv, y, x) {
   });
   const geo = tileGeometry(lv, y, x), mesh = new THREE.Mesh(geo, mat);
   mesh.position.copy(geo.userData.mid); mat.uniforms.mid.value.copy(geo.userData.mid);
-  mesh.renderOrder = -19 + (lv.id === 'track' ? 0 : 0.01 + LADDER.indexOf(lv) * 0.01); mesh.visible = false;
+  mesh.renderOrder = -19 + lvRank(lv); mesh.visible = false;
   earthGroup.add(mesh);
-  const t = { mesh, uOp, uMap, uNight, uHasNight, state: 'queued', last: 0, lv, y, x };
+  const t = { mesh, uOp, uMap, uNight, uHasNight, state: 'queued', last: 0, lv, y, x, midDir: geo.userData.mid.clone().normalize(), pinned: false };
   tileQueue.push(t);
   return t;
 }
+function isPlaceholderTile(img) {
+  try {
+    const g = blackProbe(); g.clearRect(0, 0, 8, 8); g.drawImage(img, 0, 0, 8, 8);
+    const d = g.getImageData(0, 0, 8, 8).data;
+    let sum = 0, greyBorder = 0, neutralAll = 0;
+    for (let idx = 0; idx < 64; idx++) {
+      const k = idx * 4, r = d[k], gr = d[k + 1], b = d[k + 2];
+      sum += r + gr + b;
+      const spread = Math.max(r, gr, b) - Math.min(r, gr, b);
+      if (spread <= 10 && r >= 188 && r <= 236) neutralAll++;
+      if (idx < 8 || idx >= 56) {   // top & bottom rows of Esri's "Map data not yet available" grey placeholder (#cccccc)
+        if (Math.abs(r - 204) <= 7 && Math.abs(gr - 204) <= 7 && Math.abs(b - 204) <= 7) greyBorder++;
+      }
+    }
+    if (sum / 64 < 12) return true;                                // solid black empty tile
+    if (greyBorder >= 15 && neutralAll >= 58) return true;         // Esri open-ocean grey placeholder tile
+  } catch (e) {}
+  return false;
+}
 function pumpTiles() {
-  while (tileLoading < 8 && tileQueue.length) {
-    const t = tileQueue.pop();                                   // the newest asked for first: it is what is on screen now
+  while (tileLoading < TILE_CONCURRENCY && tileQueue.length) {
+    const t = tileQueue.pop();                                     // newest requested first: what is on screen right now
     if (t.state !== 'queued') continue;
     const src = t.lv.src || (t.lv.land ? 'e' : 'g');
     if (tilesOff[src]) { t.state = 'failed'; continue; }
@@ -2477,83 +2507,161 @@ function pumpTiles() {
       tileLoading--; tileFails[src] = 0;
       tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
       if (t.state === 'gone') { tex.dispose(); return; }
-      if (t.lv.merc) {                                             // an empty (black) picture where it has no photo: leave it to the level below
-        try { const g = blackProbe(); g.clearRect(0, 0, 8, 8); g.drawImage(tex.image, 0, 0, 8, 8);
-          const d = g.getImageData(0, 0, 8, 8).data; let sum = 0; for (let k = 0; k < d.length; k += 4) sum += d[k] + d[k + 1] + d[k + 2];
-          if (sum / 64 < 12) { tex.dispose(); t.state = 'failed'; return; } } catch (e) {}
+      if (t.lv.merc && t.lv.z >= 13 && isPlaceholderTile(tex.image)) {
+        tex.dispose(); t.state = 'failed'; return;
       }
       tileReady.push([t, tex]);
       if (!t.lv.land && t.lv.z <= 7) tileLoader.load(BLACK_MARBLE(t.lv.z, t.y, t.x), (nt) => {     // and its city lights
         if (t.state === 'gone') { nt.dispose(); return; }
         nt.colorSpace = THREE.SRGBColorSpace; t.uNight.value = nt; t.uHasNight.value = 1;
       });
-    }, undefined, () => { tileLoading--; t.state = 'failed'; if (++tileFails[src] > 12) tilesOff[src] = true; });   // that service is down: what is below stays
+    }, undefined, () => { tileLoading--; t.state = 'failed'; if (++tileFails[src] > 12) tilesOff[src] = true; });
   }
 }
 const tileWanted = new Set();
-function wantTile(lv, y, x, now) {
+function wantTile(lv, y, x, now, pinned = false) {
   const cols = Math.round(360 / lv.span), rows = lv.merc ? cols : Math.ceil(180 / lv.span - 1e-9);
   if (y < 0 || y >= rows) return;
   x = (x % cols + cols) % cols;
   const key = lv.id + '/' + y + '/' + x;
   let t = tiles.get(key);
-  if (!t) { if (tilesMadeNow >= 10) return; tilesMadeNow++; t = makeTile(lv, y, x); tiles.set(key, t); }   // (ten new tiles a round at most; the rest next round)
+  if (!t) { if (!pinned && tilesMadeNow >= 24) return; if (!pinned) tilesMadeNow++; t = makeTile(lv, y, x); tiles.set(key, t); }
+  if (pinned) t.pinned = true;
   if (t.state === 'failed') return;
   t.last = now; tileWanted.add(key);
 }
-let tileClock = 1, tileFocus = null, tileFocusAt = 0, tileSpeed = 0, groundFocus = null;
-const tileReady = [];                                            // loaded, waiting their turn to go on screen
-// one small canvas kept in main memory for the empty-picture test (a canvas on the graphics card would stall to read back)
+let tileClock = 1, tileFocus = null, tileFocusAt = 0, tileSpeed = 0, groundFocus = null, tileTop = -1;
+const tileReady = [];                                              // loaded, waiting their turn to go on screen
+// one small canvas kept in main memory for the empty/placeholder-picture test
 let blackProbeG = null; const blackProbe = () => blackProbeG || (blackProbeG = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }).getContext('2d', { willReadFrequently: true }));
 let tilesMadeNow = 0;
 function updateTiles(dt) {
-  // (one new picture a frame: uploading several at once stalled a frame)
-  for (let k = 0; k < 1 && tileReady.length; k++) { const [t, tex] = tileReady.shift(); if (t.state === 'gone') { tex.dispose(); continue; } t.uMap.value = tex; t.state = 'ready'; }
-  tiles.forEach(t => { if (t.mesh.visible && t.state === 'ready' && t.uOp.value < 1) t.uOp.value = Math.min(1, t.uOp.value + dt * 2.5); });
+  // Upload up to 2–3 already-decoded ImageBitmaps per frame so sharp tiles arrive smoothly without frame stalls
+  for (let k = 0; k < TILE_UPLOAD_PER_FRAME && tileReady.length; k++) {
+    const [t, tex] = tileReady.shift();
+    if (t.state === 'gone') { tex.dispose(); continue; }
+    t.uMap.value = tex; t.state = 'ready';
+  }
+  // Smooth dissolve-in once a tile is ready; never snap opacity back to 0 on ready tiles
+  tiles.forEach(t => { if (t.mesh.visible && t.state === 'ready' && t.uOp.value < 1) t.uOp.value = Math.min(1, t.uOp.value + dt * 3.0); });
   tileClock += dt;
-  if (tileClock < 0.3) return;
+  if (tileClock < 0.25) return;
   tileClock = 0;
   tileWanted.clear(); tilesMadeNow = 0;
   const now = performance.now() / 1000, tgt = controls.target;
-  // 2. the corridor: under the flight from a little behind the vehicle to well ahead of it - at least a quarter of
-  // an hour of flight, or twelve seconds of playback at the speed it is running at
+  const activeLadder = tilesOff.s ? FALLBACK_LADDER : LADDER;
+  const activeTrack = tilesOff.s ? TRACK_FALLBACK : TRACK;
+  // 2. the corridor: under the flight from behind the vehicle to well ahead of it
   {
-    const sp = TRACK.span, ahead = Math.max(900, Math.min(6000, speed * 12));
+    const sp = activeTrack.span, cols = Math.round(360 / sp), ahead = Math.max(900, Math.min(6000, speed * 12));
     for (let t = Math.max(0, simT - 500); t <= Math.min(END_T, simT + ahead); t += 100) {
-      const [la, lo] = latLonOf(toFixed(s2At(t), t)), fx = (lo + 180) / sp, fy = (90 - la) / sp, x = Math.floor(fx), y = Math.floor(fy);
-      const x2 = fx - x < 0.5 ? x - 1 : x + 1, y2 = fy - y < 0.5 ? y - 1 : y + 1;     // and the neighbours it is nearer to
-      wantTile(TRACK, y, x, now); wantTile(TRACK, y, x2, now); wantTile(TRACK, y2, x, now); wantTile(TRACK, y2, x2, now);
+      const [la, lo] = latLonOf(toFixed(s2At(t), t));
+      if (activeTrack.merc && Math.abs(la) > 83) continue;
+      const fx = (lo + 180) / sp, fy = activeTrack.merc ? mercRow(la, cols) : (90 - la) / sp, x = Math.floor(fx), y = Math.floor(fy);
+      const x2 = fx - x < 0.5 ? x - 1 : x + 1, y2 = fy - y < 0.5 ? y - 1 : y + 1;
+      wantTile(activeTrack, y, x, now); wantTile(activeTrack, y, x2, now); wantTile(activeTrack, y2, x, now); wantTile(activeTrack, y2, x2, now);
     }
   }
-  // 3. around what the camera looks at
-  {
-    const focusW = (groundFocus ? groundFocus : tgt.lengthSq() < R * R * 0.25 ? camera.position : tgt).clone().setLength(R);   // (the whole-Earth view looks at the centre: the ground straight below the camera; a ground camera, the site it stands by)
-    const distKm = Math.max(0.5, camera.position.distanceTo(focusW) / SCALE);
-    const local = earthGroup.worldToLocal(focusW.clone()).normalize(), [lat, lon] = latLonOf(local);
-    // how fast the view sweeps over the ground: tiles smaller than it crosses in six seconds would never be seen sharp
-    if (tileFocus) { const v = Math.acos(Math.min(1, tileFocus.dot(local))) * RE / Math.max(0.05, now - tileFocusAt); tileSpeed += (v - tileSpeed) * 0.5; }
-    tileFocus = local.clone(); tileFocusAt = now;
-    const need = distKm * 0.83 / innerHeight;                    // km of ground in one pixel of the screen
-    const cosLatF = Math.cos(lat * DEG);
-    let top = -1;
-    const us = inUS(lat, lon);
-    LADDER.forEach((lv, i) => { if ((!lv.us || us) && lv.res >= need * 0.7 && lv.span * 111.32 * (lv.merc ? cosLatF : 1) >= tileSpeed * 6) top = i; });
-    const cosLat = Math.max(0.2, Math.cos(lat * DEG));
-    for (let k = 0, i = top; k < TILE_LEVELS && i >= 0; k++, i -= 2) {
-      const lv = LADDER[i], u = uniOf(lv), outer = 1.45 * lv.span * DEG * cosLat;
-      u.center.value.copy(local); u.fade.value.set(outer, outer * 0.72);
-      const x0 = Math.round((lon + 180) / lv.span) - 2, y0 = Math.round(lv.merc ? mercRow(lat, Math.round(360 / lv.span)) : (90 - lat) / lv.span) - 2;
+  // 3. around what the camera looks at, with hysteresis + fixed anchor levels + sticky visibility (no quality bouncing!)
+  const focusW = (groundFocus ? groundFocus : tgt.lengthSq() < R * R * 0.25 ? camera.position : tgt).clone().setLength(R);
+  const distKm = Math.max(0.4, camera.position.distanceTo(focusW) / SCALE);
+  const local = earthGroup.worldToLocal(focusW.clone()).normalize(), [lat, lon] = latLonOf(local);
+  const cosLatF = Math.max(0.15, Math.cos(lat * DEG)), cosLat = Math.max(0.2, cosLatF);
+  if (tileFocus) {
+    const v = Math.acos(Math.min(1, tileFocus.dot(local))) * RE / Math.max(0.05, now - tileFocusAt);
+    tileSpeed += (v - tileSpeed) * 0.28;                           // smooth out brief camera pan/orbit spikes
+  }
+  tileFocus = local.clone(); tileFocusAt = now;
+  const need = distKm * 0.72 / innerHeight;                        // slightly sharper pixel target than before
+  const effectiveSpeed = speed >= 10 ? tileSpeed : Math.min(tileSpeed, 12);
+  let desired = -1;
+  activeLadder.forEach((lv, i) => {
+    if (lv.merc && Math.abs(lat) > 83) return;
+    if (lv.res >= need * 0.65 && lv.span * 111.32 * (lv.merc ? cosLatF : 1) >= effectiveSpeed * 4) desired = i;
+  });
+  if (desired < 0 && activeLadder.length && !(activeLadder[0].merc && Math.abs(lat) > 83)) desired = 0;
+  // Hysteresis: step UP promptly when zooming in, step DOWN only past a wide 1.6x deadband so levels never ping-pong
+  if (tileTop < 0 || tileTop >= activeLadder.length) {
+    tileTop = desired;
+  } else if (desired > tileTop) {
+    tileTop = desired;
+  } else if (desired < tileTop) {
+    const cur = activeLadder[tileTop];
+    const tooFine = (cur.res < need * 0.38) || (cur.span * 111.32 * (cur.merc ? cosLatF : 1) < effectiveSpeed * 2.5);
+    if (tooFine) tileTop = desired;
+  }
+  // Keep radial fade uniforms up to date for every level in the ladder so sticky backing tiles track the camera smoothly
+  activeLadder.forEach(lv => {
+    const u = uniOf(lv), outer = 1.55 * lv.span * DEG * cosLat;
+    u.center.value.copy(local); u.fade.value.set(outer, outer * 0.72);
+  });
+  // Request continuous stack: tileTop + (tileTop - 1) + up to 2 fixed anchor levels below (shared across adjacent zoom steps!)
+  if (tileTop >= 0) {
+    const reqIdxs = [tileTop];
+    if (tileTop - 1 >= 0) reqIdxs.push(tileTop - 1);
+    const anchors = ANCHOR_IDXS.filter(a => a < tileTop - 1 && a < activeLadder.length).slice(MOBILE ? -1 : -2);
+    anchors.forEach(a => reqIdxs.push(a));
+    // Request coarser anchors first so queue pop() prioritizes finest/top tiles first while backing layers stay queued
+    reqIdxs.sort((a, b) => a - b);
+    reqIdxs.forEach(idx => {
+      const lv = activeLadder[idx];
+      if (lv.merc && Math.abs(lat) > 83) return;
+      const cols = Math.round(360 / lv.span);
+      const x0 = Math.round((lon + 180) / lv.span) - 2, y0 = Math.round(lv.merc ? mercRow(lat, cols) : (90 - lat) / lv.span) - 2;
       for (let j = 0; j < 4; j++) for (let ii = 0; ii < 4; ii++) wantTile(lv, y0 + j, x0 + ii, now);
-    }
-  }
-  tiles.forEach((t, key) => { t.mesh.visible = tileWanted.has(key) && t.state === 'ready'; if (!t.mesh.visible && t.state !== 'ready') t.uOp.value = 0; });
-  if (tiles.size > TILE_KEEP) {                                  // forget the ones not looked at for the longest
-    [...tiles.entries()].filter(([k]) => !tileWanted.has(k)).sort((a, b) => a[1].last - b[1].last).slice(0, Math.min(6, tiles.size - TILE_KEEP)).forEach(([k, t]) => {
-      earthGroup.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.dispose(); if (t.uMap.value !== blank) t.uMap.value.dispose(); t.state = 'gone'; tiles.delete(k);
     });
+  }
+  // Sticky visibility: NEVER hide a ready tile just because tileTop shifted by 1 level!
+  // Finer tiles sit at higher renderOrder and dissolve cleanly over coarser backing layers.
+  tiles.forEach((t, key) => {
+    if (t.state !== 'ready') { t.mesh.visible = false; return; }
+    if (tileWanted.has(key)) { t.mesh.visible = true; return; }
+    const lvIdx = activeLadder.indexOf(t.lv);
+    if (lvIdx >= 0 && tileTop >= 0 && lvIdx <= tileTop + 1 && lvIdx >= tileTop - 5) {
+      const outer = 1.55 * t.lv.span * DEG * cosLat;
+      t.mesh.visible = t.midDir.distanceTo(local) < outer + t.lv.span * DEG * 1.15;
+    } else {
+      t.mesh.visible = false;
+    }
+  });
+  if (tiles.size > TILE_KEEP) {                                    // evict oldest unpinned distant tiles first
+    [...tiles.entries()]
+      .filter(([k]) => !tileWanted.has(k))
+      .sort((a, b) => (a[1].pinned ? 1 : 0) - (b[1].pinned ? 1 : 0) || a[1].last - b[1].last)
+      .slice(0, Math.min(8, tiles.size - TILE_KEEP))
+      .forEach(([k, t]) => {
+        earthGroup.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.dispose();
+        if (t.uMap.value !== blank) t.uMap.value.dispose();
+        if (t.uNight.value !== blank) t.uNight.value.dispose();
+        t.state = 'gone'; tiles.delete(k);
+      });
   }
   pumpTiles();
 }
+// Preload launch pad & land-based landing zones immediately at startup so the pad and coast are ultra-sharp from T-0
+(function preloadKeySites() {
+  const now = performance.now() / 1000;
+  const seed = (lat, lon, zs, rad) => {
+    if (Math.abs(lat) > 83) return;
+    zs.forEach(z => {
+      const lv = LADDER.find(l => l.z === z);
+      if (!lv) return;
+      const cols = Math.round(360 / lv.span);
+      const cx = Math.floor((lon + 180) / lv.span), cy = Math.floor(mercRow(lat, cols));
+      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) wantTile(lv, cy + dy, cx + dx, now, true);
+    });
+  };
+  seed(PAD.lat, PAD.lon, MOBILE ? [7, 10, 13, 15, 16] : [7, 10, 13, 15, 16, 17], 1);
+  const seenLand = new Set();
+  boosterDefs.forEach(bd => {
+    if (!bd.landFixed || !bd.land || bd.land.kind === 'asds' || bd.land.kind === 'splash' || bd.land.kind === 'expend') return;
+    const [la, lo] = latLonOf(bd.landFixed), k = la.toFixed(2) + ',' + lo.toFixed(2);
+    if (seenLand.has(k)) return; seenLand.add(k);
+    if (Math.hypot(la - PAD.lat, lo - PAD.lon) < 0.05) return;     // already covered by pad seed
+    seed(la, lo, MOBILE ? [11, 14, 16] : [11, 14, 16, 17], 1);
+  });
+  pumpTiles();
+})();
 // 1. the globe's own picture, from the same Blue Marble: 10 x 5 tiles of 36 degrees. It takes the place of the single
 // image the page started with once every tile of it has arrived (all or nothing: a globe of two looks would be worse).
 (function buildMosaic() {
@@ -2657,24 +2765,31 @@ if (TERR) {
   }
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + N + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
-  // the imagery over it: Sentinel-2 cloudless tiles (the same as the ground elsewhere), stitched into one picture
-  const cv = document.createElement('canvas'); cv.width = MOBILE ? 1536 : 3072; cv.height = MOBILE ? 1280 : 2560; const cg = cv.getContext('2d'); cg.fillStyle = '#6b6450'; cg.fillRect(0, 0, cv.width, cv.height);
+  // the imagery over it: Esri World Imagery (matching the seamless Earth tiles beyond the 9 km hill mesh), stitched into one picture
+  const cv = document.createElement('canvas'); cv.width = MOBILE ? 2048 : 4096; cv.height = MOBILE ? 1706 : 3412; const cg = cv.getContext('2d'); cg.fillStyle = '#5a5646'; cg.fillRect(0, 0, cv.width, cv.height);
   cg.imageSmoothingQuality = 'high';
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const lon0 = PAD.lon - lonSpan, lat1 = PAD.lat + latSpan;
 
-  const drawLevel = (zE, rk, done) => {
-    const sp = 180 / 2 ** zE, rLat = rk / 110.574, rLon = rk / (111.32 * cos0); let left = 0;
-    for (let ty = Math.floor((90 - (PAD.lat + rLat)) / sp); ty <= Math.floor((90 - (PAD.lat - rLat)) / sp); ty++) for (let tx = Math.floor((PAD.lon - rLon + 180) / sp); tx <= Math.floor((PAD.lon + rLon + 180) / sp); tx++) {
+  const drawMercLevel = (zM, rk, done) => {
+    const n = Math.pow(2, zM), spLon = 360 / n, rLat = rk / 110.574, rLon = rk / (111.32 * cos0); let left = 0;
+    const tx0 = Math.floor((PAD.lon - rLon + 180) / spLon), tx1 = Math.floor((PAD.lon + rLon + 180) / spLon);
+    const ty0 = Math.floor(mercRow(PAD.lat + rLat, n)), ty1 = Math.floor(mercRow(PAD.lat - rLat, n));
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
       const im = new Image(); im.crossOrigin = 'anonymous'; left++;
       const end = () => { if (--left === 0 && done) done(); };
-      im.onload = () => { const x0 = ((tx * sp - 180) - lon0) / (2 * lonSpan) * cv.width, y0 = ((lat1 - (90 - ty * sp))) / (2 * latSpan) * cv.height, w = sp / (2 * lonSpan) * cv.width, h = sp / (2 * latSpan) * cv.height;
-        cg.drawImage(im, x0, y0, w, h); tex.needsUpdate = true; end(); };
+      im.onload = () => {
+        if (zM >= 13 && isPlaceholderTile(im)) { end(); return; }
+        const txLon0 = -180 + tx * spLon, tyLatTop = mercLat(ty, n), tyLatBot = mercLat(ty + 1, n);
+        const x0 = (txLon0 - lon0) / (2 * lonSpan) * cv.width, w = spLon / (2 * lonSpan) * cv.width;
+        const y0 = (lat1 - tyLatTop) / (2 * latSpan) * cv.height, h = (tyLatTop - tyLatBot) / (2 * latSpan) * cv.height;
+        cg.drawImage(im, x0, y0, w + 0.5, h + 0.5); tex.needsUpdate = true; end();
+      };
       im.onerror = end;
-      im.src = EOX(zE, ty, tx);
+      im.src = ESRI(zM, ty, tx);
     }
   };
-  drawLevel(12, E, MOBILE ? null : () => drawLevel(13, 4));
+  drawMercLevel(13, E, () => drawMercLevel(15, 2.5, MOBILE ? null : () => drawMercLevel(16, 0.9)));
   const padL = padFixed.clone().sub(center);
   const mat = new THREE.ShaderMaterial({
     uniforms: { map: { value: tex }, sunDir: earthMat.uniforms.sunDir, ctr: { value: center.clone() }, padL: { value: padL }, mPerU: { value: 1000 / SCALE } },
