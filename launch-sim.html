@@ -781,14 +781,24 @@ const TERR = isVSFB ? await (async () => {
 // the ground's height in metres (0 at sea level, and everywhere away from a hill pad)
 const TERRACE = [0.0025, 0.12, -0.035, 0.112, 0.09];                                    // km: the pad's level terrace (the elevation tiles, ~16 m a pixel, smear the graded site into the slopes round it), and where it has blended into them
 const PAD_GROUND = TERR ? TERR.hAt(PAD.lat, PAD.lon) : 0;
+const LZ4_PT = isVSFB ? LZ['LZ-4'] : null;
+const LZ4_GROUND = TERR && LZ4_PT ? TERR.hAt(LZ4_PT[0], LZ4_PT[1]) : 0;
+const LZ4_EX = LZ4_PT ? (LZ4_PT[1] - PAD.lon) * Math.cos(PAD.lat * DEG) * 111.32 : 0;
+const LZ4_SZ = LZ4_PT ? -(LZ4_PT[0] - PAD.lat) * 110.574 : 0;
 function groundM(lat, lon) {
   if (!TERR) return 0;
   const dk = Math.hypot((lon - PAD.lon) * Math.cos(PAD.lat * DEG) * 111.32, (lat - PAD.lat) * 110.574), f = 1 - smooth((dk - (GROUND_R - 2)) / 2);
   if (f <= 0) return 0;
   const ex = (lon - PAD.lon) * Math.cos(PAD.lat * DEG) * 111.32, sz = -(lat - PAD.lat) * 110.574;   // km east, south of the pad
   const dt = Math.hypot(Math.max(0, Math.abs(ex - TERRACE[0]) - TERRACE[1]), Math.max(0, Math.abs(sz - TERRACE[2]) - TERRACE[3]));
-  const h = TERR.hAt(lat, lon), lv = smooth(dt / TERRACE[4]);      // (level on the site's terrace)
-  return (PAD_GROUND + (h - PAD_GROUND) * lv) * f;
+  let h = TERR.hAt(lat, lon);
+  h = PAD_GROUND + (h - PAD_GROUND) * smooth(dt / TERRACE[4]);    // (level on SLC-4E's terrace)
+  if (LZ4_PT) {
+    // Level circular terrace for LZ-4 (~115 m flat radius + 95 m slope blend) so the hillside never clips through the landing pad
+    const dlz = Math.max(0, Math.hypot(ex - LZ4_EX, sz - LZ4_SZ) - 0.115);
+    h = LZ4_GROUND + (h - LZ4_GROUND) * smooth(dlz / 0.095);
+  }
+  return h * f;
 }
 const H0 = groundM(PAD.lat, PAD.lon) / 1000;                       // km: the pad's own height
 // (paths are flown above the ground they leave: the pad's height under the vehicle low down, gone by 6 km up)
@@ -1105,8 +1115,8 @@ const earthMat = new THREE.ShaderMaterial({
       vec3 skyRef = mix(vec3(0.015, 0.02, 0.04), vec3(0.42, 0.56, 0.74), smoothstep(-0.12, 0.25, d)) + vec3(0.45, 0.3, 0.2) * exp(-pow(d * 7.0, 2.0)) * smoothstep(-0.12, 0.0, d);
       float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
       col = mix(col, skyRef, fres * lowCam * spec);
-      vec3 lights = night * vec3(1.0, 0.82, 0.55) * 1.6 * (1.0 - dayMix);
-      col = mix(lights + day * 0.05, col, dayMix);
+      vec3 lights = max(vec3(0.0), night - vec3(0.012)) * vec3(1.0, 0.82, 0.55) * 1.6 * (1.0 - dayMix);
+      col = mix(lights + day * 0.012, col, dayMix);
       float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
       col += vec3(0.3, 0.6, 1.0) * rim * 0.35 * smoothstep(-0.2, 0.4, d);
       gl_FragColor = vec4(col, 1.0);
@@ -2428,10 +2438,11 @@ function makeTile(lv, y, x) {
         float d = dot(n, sunDir), dayMix = smoothstep(-0.12, 0.18, d), lit = clamp(d, 0.0, 1.0);
         float radFade = 1.0 - smoothstep(fade.y, fade.x, distance(normalize(vL), center));
         if (nightOnly > 0.5) {
-          vec3 nl = texture2D(map, vUv).rgb * vec3(1.0, 0.82, 0.55) * 1.65;
+          vec3 rawN = max(vec3(0.0), texture2D(map, vUv).rgb - vec3(0.012));
+          vec3 nl = rawN * vec3(1.0, 0.82, 0.55) * 1.65;
           vec3 v = normalize(cameraPosition - vW);
           float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * smoothstep(0.004, 0.04, length(cameraPosition) - length(vW));
-          vec3 col = nl + vec3(0.003, 0.005, 0.011) + vec3(0.3, 0.6, 1.0) * rim * 0.35 * smoothstep(-0.2, 0.4, d);
+          vec3 col = nl + vec3(0.3, 0.6, 1.0) * rim * 0.35 * smoothstep(-0.2, 0.4, d);
           gl_FragColor = vec4(col, opacity * (1.0 - dayMix) * radFade);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -2640,14 +2651,14 @@ function updateTiles(dt) {
     if (nightTop < 0 || nDes > nightTop) nightTop = nDes;
     else if (nDes < nightTop && NIGHT_LADDER[nightTop].res < need * 0.32) nightTop = nDes;
     NIGHT_LADDER.forEach(lv => {
-      const u = uniOf(lv), outer = (MOBILE ? 1.8 : 2.4) * lv.span * DEG * cosLat;
-      u.center.value.copy(local); u.fade.value.set(outer, outer * 0.72);
+      const u = uniOf(lv), outer = (MOBILE ? 1.35 : 1.75) * lv.span * DEG * cosLat;
+      u.center.value.copy(local); u.fade.value.set(outer, outer * 0.62);
     });
     const nReq = new Set([nightTop]);
     if (nightTop - 1 >= 0) nReq.add(nightTop - 1);
     nReq.add(0);
     [...nReq].sort((a, b) => a - b).forEach(idx => {
-      const lv = NIGHT_LADDER[idx], g = idx === nightTop ? (MOBILE ? 4 : 5) : 4, hg = Math.floor(g / 2);
+      const lv = NIGHT_LADDER[idx], g = MOBILE ? 4 : 5, hg = Math.floor(g / 2);
       const x0 = Math.round((lon + 180) / lv.span) - hg, y0 = Math.round((90 - lat) / lv.span) - hg;
       for (let j = 0; j < g; j++) for (let ii = 0; ii < g; ii++) wantTile(lv, y0 + j, x0 + ii, now);
     });
@@ -2660,7 +2671,7 @@ function updateTiles(dt) {
     if (t.lv.nightOnly) {
       const ni = NIGHT_LADDER.indexOf(t.lv);
       if (sunDot < 0.25 && ni >= 0 && nightTop >= 0 && ni <= nightTop + 1) {
-        const outer = (MOBILE ? 1.8 : 2.4) * t.lv.span * DEG * cosLat;
+        const outer = (MOBILE ? 1.35 : 1.75) * t.lv.span * DEG * cosLat;
         t.mesh.visible = t.midDir.distanceTo(local) < outer + t.lv.span * DEG * 1.15;
       } else t.mesh.visible = false;
       return;
@@ -2839,12 +2850,45 @@ if (TERR) {
       im.src = ESRI(zM, ty, tx);
     }
   };
-  drawMercLevel(13, E, () => drawMercLevel(15, 2.5, MOBILE ? null : () => drawMercLevel(16, 0.9)));
+  drawMercLevel(13, E, () => drawMercLevel(15, 2.5, MOBILE ? null : () => drawMercLevel(16, 1.0)));
+  // Ultra-sharp close-up detail texture (sub-meter z=17) covering the 1.8 km x 1.8 km zone around SLC-4E and LZ-4
+  const dLat = LZ4_PT ? (PAD.lat + LZ4_PT[0]) / 2 : PAD.lat, dLon = LZ4_PT ? (PAD.lon + LZ4_PT[1]) / 2 : PAD.lon;
+  const dR = 0.9, dLonSpan = dR / (111.32 * cos0), dLatSpan = dR / 110.574;
+  const dCv = document.createElement('canvas'); dCv.width = dCv.height = MOBILE ? 1024 : 2048;
+  const dCg = dCv.getContext('2d'); dCg.imageSmoothingQuality = 'high';
+  const dTex = new THREE.CanvasTexture(dCv); dTex.colorSpace = THREE.SRGBColorSpace; dTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const uHasDetail = { value: 0 };
+  {
+    const zD = MOBILE ? 16 : 17, n = Math.pow(2, zD), spLon = 360 / n;
+    const dLon0 = dLon - dLonSpan, dLat1 = dLat + dLatSpan;
+    const tx0 = Math.floor((dLon - dLonSpan + 180) / spLon), tx1 = Math.floor((dLon + dLonSpan + 180) / spLon);
+    const ty0 = Math.floor(mercRow(dLat + dLatSpan, n)), ty1 = Math.floor(mercRow(dLat - dLatSpan, n));
+    let dLeft = 0;
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      const im = new Image(); im.crossOrigin = 'anonymous'; dLeft++;
+      const done = () => { if (--dLeft === 0) { dTex.needsUpdate = true; uHasDetail.value = 1; } };
+      im.onload = () => {
+        if (isPlaceholderTile(im)) { done(); return; }
+        const txLon0 = -180 + tx * spLon, tyLatTop = mercLat(ty, n), tyLatBot = mercLat(ty + 1, n);
+        const x0 = (txLon0 - dLon0) / (2 * dLonSpan) * dCv.width, w = spLon / (2 * dLonSpan) * dCv.width;
+        const y0 = (dLat1 - tyLatTop) / (2 * dLatSpan) * dCv.height, h = (tyLatTop - tyLatBot) / (2 * dLatSpan) * dCv.height;
+        dCg.drawImage(im, x0, y0, w + 0.5, h + 0.5); done();
+      };
+      im.onerror = done;
+      im.src = ESRI(zD, ty, tx);
+    }
+  }
+  const dBox = new THREE.Vector4(
+    ((dLon - dLonSpan) - lon0) / (2 * lonSpan),
+    ((dLat - dLatSpan) - (PAD.lat - latSpan)) / (2 * latSpan),
+    dLonSpan / lonSpan,
+    dLatSpan / latSpan
+  );
   const padL = padFixed.clone().sub(center);
   terrCamAltU = { value: 0 };
   const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
-    uniforms: { map: { value: tex }, seaMap: earthMat.uniforms.specMap, sunDir: earthMat.uniforms.sunDir, ctr: { value: center.clone() }, padL: { value: padL }, mPerU: { value: 1000 / SCALE }, camAlt: terrCamAltU, groundR: { value: GROUND_R } },
+    blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, depthTest: true, depthWrite: false,
+    uniforms: { map: { value: tex }, detailMap: { value: dTex }, hasDetail: uHasDetail, dBox: { value: dBox }, seaMap: earthMat.uniforms.specMap, sunDir: earthMat.uniforms.sunDir, ctr: { value: center.clone() }, padL: { value: padL }, mPerU: { value: 1000 / SCALE }, camAlt: terrCamAltU, groundR: { value: GROUND_R } },
     vertexShader: `uniform vec3 ctr; uniform vec3 padL; uniform float mPerU; varying vec2 vUv; varying vec3 vN; varying vec3 vUp; varying vec3 vL; varying float vDm;
 #include <common>
 #include <logdepthbuf_pars_vertex>
@@ -2852,12 +2896,14 @@ if (TERR) {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 #include <logdepthbuf_vertex>
       }`,
-    fragmentShader: `uniform sampler2D map; uniform sampler2D seaMap; uniform vec3 sunDir; uniform float camAlt; uniform float groundR; varying vec2 vUv; varying vec3 vN; varying vec3 vUp; varying vec3 vL; varying float vDm;
+    fragmentShader: `uniform sampler2D map; uniform sampler2D detailMap; uniform float hasDetail; uniform vec4 dBox; uniform sampler2D seaMap; uniform vec3 sunDir; uniform float camAlt; uniform float groundR; varying vec2 vUv; varying vec3 vN; varying vec3 vUp; varying vec3 vL; varying float vDm;
 #include <common>
 #include <logdepthbuf_pars_fragment>
       void main() {
 #include <logdepthbuf_fragment>
-        vec3 raw = texture2D(map, vUv).rgb;
+        vec2 duv = (vUv - dBox.xy) / dBox.zw;
+        float inD = smoothstep(0.0, 0.12, duv.x) * smoothstep(1.0, 0.88, duv.x) * smoothstep(0.0, 0.12, duv.y) * smoothstep(1.0, 0.88, duv.y);
+        vec3 raw = mix(texture2D(map, vUv).rgb, texture2D(detailMap, clamp(duv, 0.0, 1.0)).rgb, inD * hasDetail);
         // Transparent over ocean (exact same water mask as Earth tiles) so there is never a dark square over the sea
         float water = smoothstep(0.008, 0.035, raw.b - max(raw.r, raw.g));
         water = max(water, step(raw.r * 1.1, raw.b) * step(raw.g * 0.9, raw.b) * (1.0 - smoothstep(0.16, 0.26, max(raw.r, max(raw.g, raw.b)))));
