@@ -247,7 +247,7 @@
   <div class="row scrub-row"><div class="scrubwrap"><div id="ticks" dir="ltr"></div><input id="scrub" type="range" min="-20" max="6000" step="1" value="-20" aria-label="Time"></div></div>
 </div>
 <div id="mpop" role="menu"></div>
-<div id="credit">Imagery: Esri World Imagery (Maxar, Earthstar Geographics) · NASA Blue Marble &amp; Black Marble (NASA EOSDIS GIBS)</div>
+<div id="credit">Imagery: Esri World Imagery (Maxar, Earthstar Geographics) · NASA Blue Marble &amp; Black Marble (NASA EOSDIS GIBS) · Sky: ESO / S. Brunier</div>
 
 <script>
 // Hand-written UI strings, one entry per language the main site offers (iw folded into he, zh-CN into zh).
@@ -1073,10 +1073,160 @@ const [dayTex, nightTex, specTex, skyTex, cloudTex] = await Promise.all([
 [specTex, cloudTex].forEach(t => { if (t) t.colorSpace = THREE.NoColorSpace; });
 const blank = new THREE.DataTexture(new Uint8Array([20, 40, 80, 255]), 1, 1); blank.needsUpdate = true;
 
-const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 64, 32), new THREE.MeshBasicMaterial({ map: skyTex, color: skyTex ? 0x8899aa : 0x000000, side: THREE.BackSide }));
-sky.renderOrder = -200;   // the stars first, then the sky dome over them, then the Earth
-scene.add(sky);
 const SUN = sunDir(T0);
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false,
+  uniforms: {
+    mwMap: { value: blank },
+    fbMap: { value: skyTex || blank },
+    hasMw: { value: 0 },
+    hasFb: { value: skyTex ? 1 : 0 },
+    sunDir: { value: SUN.clone() },
+    atmoVis: { value: 1 },
+    darkAdapt: { value: 0 },
+    inShadow: { value: 0 },
+  },
+  vertexShader: `varying vec3 vDir; varying vec2 vUv;
+    void main() { vDir = normalize(position); vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D mwMap, fbMap; uniform float hasMw, hasFb, atmoVis, darkAdapt, inShadow; uniform vec3 sunDir;
+    varying vec3 vDir; varying vec2 vUv;
+    void main() {
+      vec3 d = normalize(vDir);
+      // Solar glare suppresses stars/Milky Way when looking close to an unobstructed Sun
+      float sunGlare = (1.0 - inShadow) * smoothstep(0.62, 0.95, dot(d, sunDir));
+      vec3 col = vec3(0.0);
+      if (hasMw > 0.5) {
+        // Scene ECI frame -> J2000 Equatorial (X=RA0, Y=RA6h, Z=NCP) -> exact IAU Galactic (l, b)
+        vec3 eq = vec3(d.x, -d.z, d.y);
+        float gx = dot(eq, vec3(-0.05487556, -0.87343709, -0.48383502));
+        float gy = dot(eq, vec3( 0.49410943, -0.44482963,  0.74698224));
+        float gz = dot(eq, vec3(-0.86766615, -0.19807637,  0.45598378));
+        float u = fract(0.5 - atan(gy, gx) / 6.2831853);
+        float v = 0.5 + asin(clamp(gz, -1.0, 1.0)) / 3.1415927;
+        // Sample full-res ESO panorama with a tiny 5-tap micro-filter to eliminate stretched JPEG pixel blocks,
+        // letting the Milky Way dust lanes, dark rifts, and Galactic Core render silky-smooth while crisp
+        // native-resolution pinpoint stars are drawn by the GPU starfield layer right on top.
+        vec2 du = vec2(1.0 / 6000.0, 0.0), dv = vec2(0.0, 1.0 / 3000.0);
+        vec3 raw = (
+          texture2D(mwMap, vec2(u, v)).rgb * 0.40 +
+          texture2D(mwMap, vec2(u + du.x, v)).rgb * 0.15 +
+          texture2D(mwMap, vec2(u - du.x, v)).rgb * 0.15 +
+          texture2D(mwMap, vec2(u, clamp(v + dv.y, 0.001, 0.999))).rgb * 0.15 +
+          texture2D(mwMap, vec2(u, clamp(v - dv.y, 0.001, 0.999))).rgb * 0.15
+        );
+        // On Earth's bright sunlit day side, Earthshine washes out the faint Milky Way dust & core;
+        // crossing into twilight/night or Earth's shadow lets the real Milky Way band & Galactic Core emerge smoothly.
+        vec3 nebula = pow(max(vec3(0.0), raw - vec3(0.006)), vec3(1.02)) * vec3(0.98, 0.98, 1.03);
+        float mwGain = mix(0.025, 0.86, darkAdapt);
+        col = nebula * mwGain;
+      } else if (hasFb > 0.5) {
+        col = texture2D(fbMap, vUv).rgb * vec3(0.53, 0.60, 0.67) * mix(0.45, 1.0, darkAdapt);
+      }
+      col *= atmoVis * (1.0 - sunGlare);
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 64, 32), skyMat);
+sky.renderOrder = -200;   // the Milky Way panorama first, then crisp GPU stars, then sky dome, then Earth
+scene.add(sky);
+// Razor-sharp native-resolution GPU starfield (14,000 pinpoint stars aligned to the exact Galactic plane & Core)
+const starMat = new THREE.ShaderMaterial({
+  transparent: false, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: {
+    sunDir: skyMat.uniforms.sunDir,
+    atmoVis: skyMat.uniforms.atmoVis,
+    darkAdapt: skyMat.uniforms.darkAdapt,
+    inShadow: skyMat.uniforms.inShadow,
+    dpr: { value: Math.min(2, devicePixelRatio || 1) },
+  },
+  vertexShader: `attribute float aSize; attribute float aBright; attribute vec3 aCol;
+    uniform float dpr, atmoVis, darkAdapt, inShadow; uniform vec3 sunDir;
+    varying vec3 vCol; varying float vVis;
+    void main() {
+      vec3 d = normalize(position);
+      float sunGlare = (1.0 - inShadow) * smoothstep(0.62, 0.95, dot(d, sunDir));
+      // On the sunlit day side only the brightest stars stay subtly visible; in orbital night all stars sparkle cleanly
+      float vis = mix(smoothstep(0.52, 1.0, aBright) * 0.55, aBright, darkAdapt);
+      vVis = vis * atmoVis * (1.0 - sunGlare);
+      vCol = aCol;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = clamp(aSize * dpr * mix(0.85, 1.05, darkAdapt), 1.0, 5.5);
+    }`,
+  fragmentShader: `varying vec3 vCol; varying float vVis;
+    void main() {
+      if (vVis < 0.01) discard;
+      vec2 p = gl_PointCoord - 0.5;
+      float r2 = dot(p, p);
+      if (r2 > 0.25) discard;
+      // Crisp pinpoint core with subtle optical halo for bright stars (zero blocky pixels!)
+      float core = exp(-r2 * 36.0);
+      float halo = exp(-r2 * 10.0) * 0.28;
+      gl_FragColor = vec4(vCol * (core + halo) * vVis, 1.0);
+    }`,
+});
+const starField = (() => {
+  const N = MOBILE ? 6500 : 14000, pos = new Float32Array(N * 3), sz = new Float32Array(N), br = new Float32Array(N), col = new Float32Array(N * 3);
+  // Exact IAU Galactic basis vectors in Scene ECI frame (eq = (d.x, -d.z, d.y) => d = (eq.x, eq.z, -eq.y))
+  const toScene = (ex, ey, ez) => [ex, ez, -ey];
+  const gX = toScene(-0.05487556, -0.87343709, -0.48383502);
+  const gY = toScene( 0.49410943, -0.44482963,  0.74698224);
+  const gZ = toScene(-0.86766615, -0.19807637,  0.45598378);
+  let sd = 133791;
+  const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+  const gauss = () => Math.sqrt(-2 * Math.log(Math.max(1e-6, rnd()))) * Math.cos(6.2831853 * rnd());
+  const palette = [[0.76, 0.87, 1.0], [0.90, 0.94, 1.0], [1.0, 0.99, 0.96], [1.0, 0.93, 0.80], [1.0, 0.82, 0.62]];
+  for (let i = 0; i < N; i++) {
+    let l, b;
+    if (i < N * 0.45) {                                            // all-sky field stars
+      l = rnd() * 6.2831853;
+      b = Math.asin(rnd() * 2 - 1);
+    } else if (i < N * 0.84) {                                     // dense Milky Way galactic plane band
+      l = rnd() * 6.2831853;
+      b = Math.max(-1.4, Math.min(1.4, gauss() * 0.16));
+    } else {                                                       // rich Galactic Core bulge around Sagittarius (l=0, b=0)
+      l = gauss() * 0.42;
+      b = Math.max(-1.2, Math.min(1.2, gauss() * 0.14));
+    }
+    const cb = Math.cos(b), cl = Math.cos(l), sl = Math.sin(l), sb = Math.sin(b);
+    const gx = cb * cl, gy = cb * sl, gz = sb;
+    const dx = gX[0] * gx + gY[0] * gy + gZ[0] * gz;
+    const dy = gX[1] * gx + gY[1] * gy + gZ[1] * gz;
+    const dz = gX[2] * gx + gY[2] * gy + gZ[2] * gz;
+    pos[i * 3] = dx * 880; pos[i * 3 + 1] = dy * 880; pos[i * 3 + 2] = dz * 880;
+    const u = rnd();
+    // Power-law stellar magnitude distribution: lots of needle-sharp faint stars, few crisp bright jewels
+    const mag = Math.pow(u, 3.2);
+    br[i] = 0.22 + mag * 0.95;
+    sz[i] = 1.15 + Math.pow(u, 4.5) * 2.6;
+    const c = palette[Math.min(4, Math.floor(rnd() * palette.length))];
+    col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+  g.setAttribute('aBright', new THREE.BufferAttribute(br, 1));
+  g.setAttribute('aCol', new THREE.BufferAttribute(col, 3));
+  const pts = new THREE.Points(g, starMat);
+  pts.renderOrder = -199; pts.frustumCulled = false;
+  scene.add(pts);
+  return pts;
+})();
+// Load ESO's full 6000x3000 360° Galactic Milky Way panorama (CC-BY 4.0, S. Brunier) asynchronously on desktop
+{
+  const maxTex = renderer.capabilities.maxTextureSize || 4096;
+  const mwUrl = (!MOBILE && maxTex >= 6000)
+    ? 'https://upload.wikimedia.org/wikipedia/commons/6/60/ESO_-_Milky_Way.jpg'
+    : `https://upload.wikimedia.org/wikipedia/commons/thumb/6/60/ESO_-_Milky_Way.jpg/${MOBILE ? 1920 : 3840}px-ESO_-_Milky_Way.jpg`;
+  const mwLoader = new THREE.TextureLoader(); mwLoader.setCrossOrigin('anonymous');
+  mwLoader.load(mwUrl, (t) => {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter;
+    t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
+    skyMat.uniforms.mwMap.value = t; skyMat.uniforms.hasMw.value = 1;
+  }, undefined, () => { /* keep night-sky.png fallback cleanly */ });
+}
 const earthGroup = new THREE.Group();
 scene.add(earthGroup);
 const R = RE * SCALE;
@@ -4109,10 +4259,24 @@ function frame() {
     if ((camMode === 'pad' || camMode === 'site') && userCam && dRot) { const q = new THREE.Quaternion().setFromAxisAngle(Y, dRot); camera.position.applyQuaternion(q); controls.target.applyQuaternion(q); } }
   // the Sun where it really is at this moment of the flight: day, night and twilight follow the clock
   SUN.copy(sunDir(T0 + simT * 1000));
-  { // stars fade out for a camera in daylight low in the atmosphere
-    const camAlt = camera.position.length() / SCALE - RE, day = THREE.MathUtils.smoothstep(tmp.copy(camera.position).normalize().dot(SUN), -0.12, 0.1);
-    const k = 1 - 0.97 * day * (1 - THREE.MathUtils.smoothstep(camAlt, 15, 110));
-    if (skyTex) sky.material.color.setRGB(0.53 * k, 0.6 * k, 0.67 * k);
+  { // stars & Milky Way visibility: washed out in sunlit atmosphere and dimmed by bright sunlit Earthshine on the day side;
+    // crossing into twilight, orbital night, or Earth's umbra shadow reveals the real Milky Way band & Galactic Core.
+    const camAlt = camera.position.length() / SCALE - RE;
+    const camSun = tmp.copy(camera.position).normalize().dot(SUN);
+    const dayAtmo = THREE.MathUtils.smoothstep(camSun, -0.12, 0.1);
+    const atmoVis = 1 - 0.98 * dayAtmo * (1 - THREE.MathUtils.smoothstep(camAlt, 18, 105));
+    // Exact ray-sphere shadow check: is Earth blocking direct sunlight from the camera?
+    const projSun = camera.position.dot(SUN);
+    const perpSq = camera.position.lengthSq() - projSun * projSun;
+    const inShad = (projSun < 0 && perpSq < R * R) ? 1 : 0;
+    const nightOrb = 1 - THREE.MathUtils.smoothstep(camSun, -0.18, 0.22);
+    const darkAdapt = Math.max(nightOrb, inShad * 0.95) * (0.45 + 0.55 * THREE.MathUtils.smoothstep(camAlt, 25, 110));
+    sky.position.copy(camera.position);
+    starField.position.copy(camera.position);
+    skyMat.uniforms.sunDir.value.copy(SUN);
+    skyMat.uniforms.atmoVis.value = atmoVis;
+    skyMat.uniforms.darkAdapt.value = darkAdapt;
+    skyMat.uniforms.inShadow.value = inShad;
     // the cloud picture is coarse (a cloud is tens of kilometres of one pixel): it is for the view from far away
     if (clouds) { const f = THREE.MathUtils.smoothstep(camAlt, 400, 3000); clouds.material.uniforms.fadeNear.value = f; clouds.visible = f > 0.01; }
   }
