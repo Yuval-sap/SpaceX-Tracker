@@ -1093,7 +1093,7 @@ const skyMat = new THREE.ShaderMaterial({
     void main() {
       vec3 d = normalize(vDir);
       // Solar glare suppresses stars/Milky Way when looking close to an unobstructed Sun
-      float sunGlare = (1.0 - inShadow) * smoothstep(0.62, 0.95, dot(d, sunDir));
+      float sunGlare = (1.0 - inShadow) * smoothstep(0.50, 0.96, dot(d, sunDir));
       vec3 col = vec3(0.0);
       if (hasMw > 0.5) {
         // Scene ECI frame -> J2000 Equatorial (X=RA0, Y=RA6h, Z=NCP) -> exact IAU Galactic (l, b)
@@ -1131,6 +1131,7 @@ const skyMat = new THREE.ShaderMaterial({
 const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 64, 32), skyMat);
 sky.renderOrder = -200;   // the Milky Way panorama first, then crisp GPU stars, then sky dome, then Earth
 scene.add(sky);
+let skyAdapt = 0, skyShadow = 0;
 // Razor-sharp native-resolution GPU starfield (14,000 pinpoint stars aligned to the exact Galactic plane & Core)
 const starMat = new THREE.ShaderMaterial({
   transparent: false, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -1146,7 +1147,7 @@ const starMat = new THREE.ShaderMaterial({
     varying vec3 vCol; varying float vVis;
     void main() {
       vec3 d = normalize(position);
-      float sunGlare = (1.0 - inShadow) * smoothstep(0.62, 0.95, dot(d, sunDir));
+      float sunGlare = (1.0 - inShadow) * smoothstep(0.50, 0.96, dot(d, sunDir));
       // On the sunlit day side only the brightest stars stay subtly visible; in orbital night all stars sparkle cleanly
       float vis = mix(smoothstep(0.52, 1.0, aBright) * 0.55, aBright, darkAdapt);
       vVis = vis * atmoVis * (1.0 - sunGlare);
@@ -4265,18 +4266,22 @@ function frame() {
     const camSun = tmp.copy(camera.position).normalize().dot(SUN);
     const dayAtmo = THREE.MathUtils.smoothstep(camSun, -0.12, 0.1);
     const atmoVis = 1 - 0.98 * dayAtmo * (1 - THREE.MathUtils.smoothstep(camAlt, 18, 105));
-    // Exact ray-sphere shadow check: is Earth blocking direct sunlight from the camera?
+    // Smooth penumbra across Earth's limb + eye/camera auto-exposure smoothing so the Milky Way
+    // fades in and out gradually instead of popping when the Sun slips behind the horizon.
     const projSun = camera.position.dot(SUN);
-    const perpSq = camera.position.lengthSq() - projSun * projSun;
-    const inShad = (projSun < 0 && perpSq < R * R) ? 1 : 0;
-    const nightOrb = 1 - THREE.MathUtils.smoothstep(camSun, -0.18, 0.22);
-    const darkAdapt = Math.max(nightOrb, inShad * 0.95) * (0.45 + 0.55 * THREE.MathUtils.smoothstep(camAlt, 25, 110));
+    const perp = Math.sqrt(Math.max(0, camera.position.lengthSq() - projSun * projSun));
+    const inShadTarget = projSun < 0 ? 1 - THREE.MathUtils.smoothstep(perp, R * 0.94, R * 1.24) : 0;
+    const nightOrb = 1 - THREE.MathUtils.smoothstep(camSun, -0.22, 0.28);
+    const darkTarget = Math.max(nightOrb, inShadTarget * 0.95) * (0.45 + 0.55 * THREE.MathUtils.smoothstep(camAlt, 25, 110));
+    const adaptRate = 1 - Math.exp(-Math.min(dt, 0.1) * 2.2);
+    skyAdapt += (darkTarget - skyAdapt) * adaptRate;
+    skyShadow += (inShadTarget - skyShadow) * adaptRate;
     sky.position.copy(camera.position);
     starField.position.copy(camera.position);
     skyMat.uniforms.sunDir.value.copy(SUN);
     skyMat.uniforms.atmoVis.value = atmoVis;
-    skyMat.uniforms.darkAdapt.value = darkAdapt;
-    skyMat.uniforms.inShadow.value = inShad;
+    skyMat.uniforms.darkAdapt.value = skyAdapt;
+    skyMat.uniforms.inShadow.value = skyShadow;
     // the cloud picture is coarse (a cloud is tens of kilometres of one pixel): it is for the view from far away
     if (clouds) { const f = THREE.MathUtils.smoothstep(camAlt, 400, 3000); clouds.material.uniforms.fadeNear.value = f; clouds.visible = f > 0.01; }
   }
