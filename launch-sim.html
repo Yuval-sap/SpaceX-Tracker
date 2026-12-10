@@ -1231,8 +1231,9 @@ const starField = (() => {
 const earthGroup = new THREE.Group();
 scene.add(earthGroup);
 const R = RE * SCALE;
+const uNightAlt = { value: 1 };   // fades coarse 500 m/px Black Marble blocks out below ~28 km camera altitude
 const earthMat = new THREE.ShaderMaterial({
-  uniforms: { dayMap: { value: dayTex || blank }, nightMap: { value: nightTex || blank }, specMap: { value: specTex || blank }, sunDir: { value: SUN.clone() }, lift: { value: 0 } },
+  uniforms: { dayMap: { value: dayTex || blank }, nightMap: { value: nightTex || blank }, specMap: { value: specTex || blank }, sunDir: { value: SUN.clone() }, lift: { value: 0 }, nightAlt: uNightAlt },
   vertexShader: `
     varying vec2 vUv; varying vec3 vN; varying vec3 vW;
 #include <common>
@@ -1241,7 +1242,7 @@ const earthMat = new THREE.ShaderMaterial({
 #include <logdepthbuf_vertex>
     }`,
   fragmentShader: `
-    uniform sampler2D dayMap, nightMap, specMap; uniform vec3 sunDir; uniform float lift;
+    uniform sampler2D dayMap, nightMap, specMap; uniform vec3 sunDir; uniform float lift, nightAlt;
     varying vec2 vUv; varying vec3 vN; varying vec3 vW;
 #include <logdepthbuf_pars_fragment>
     void main() {
@@ -1266,7 +1267,7 @@ const earthMat = new THREE.ShaderMaterial({
       vec3 skyRef = mix(vec3(0.015, 0.02, 0.04), vec3(0.42, 0.56, 0.74), smoothstep(-0.12, 0.25, d)) + vec3(0.45, 0.3, 0.2) * exp(-pow(d * 7.0, 2.0)) * smoothstep(-0.12, 0.0, d);
       float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
       col = mix(col, skyRef, fres * lowCam * spec);
-      vec3 lights = max(vec3(0.0), night - vec3(0.012)) * vec3(1.0, 0.82, 0.55) * 1.6 * (1.0 - dayMix);
+      vec3 lights = max(vec3(0.0), night - vec3(0.012)) * vec3(1.0, 0.82, 0.55) * 1.6 * (1.0 - dayMix) * nightAlt;
       col = mix(lights + day * 0.012, col, dayMix);
       float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
       col += vec3(0.3, 0.6, 1.0) * rim * 0.35 * smoothstep(-0.2, 0.4, d);
@@ -2577,12 +2578,12 @@ function tileGeometry(lv, y, x) {
 function makeTile(lv, y, x) {
   const u = uniOf(lv), uOp = { value: 0 }, uMap = { value: blank }, uNight = { value: blank }, uHasNight = { value: 0 };
   const mat = new THREE.ShaderMaterial({
-    uniforms: { map: uMap, nightMap: uNight, hasNight: uHasNight, nightOnly: { value: lv.nightOnly ? 1 : 0 }, sunDir: earthMat.uniforms.sunDir, center: u.center, fade: u.fade, opacity: uOp, land: { value: lv.land }, mid: { value: new THREE.Vector3() }, seaMap: earthMat.uniforms.specMap },
+    uniforms: { map: uMap, nightMap: uNight, hasNight: uHasNight, nightOnly: { value: lv.nightOnly ? 1 : 0 }, nightAlt: uNightAlt, sunDir: earthMat.uniforms.sunDir, center: u.center, fade: u.fade, opacity: uOp, land: { value: lv.land }, mid: { value: new THREE.Vector3() }, seaMap: earthMat.uniforms.specMap },
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, depthTest: false, depthWrite: false,
     vertexShader: `uniform vec3 mid; varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying vec3 vL;
       void main() { vUv = uv; vec3 p = position + mid; vL = normalize(p); vN = normalize(mat3(modelMatrix) * p); vW = (modelMatrix * vec4(position, 1.0)).xyz;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,   // (modelViewMatrix: worked out on the CPU in full precision, near the camera it is small)
-    fragmentShader: `uniform sampler2D map; uniform sampler2D nightMap; uniform sampler2D seaMap; uniform float hasNight; uniform float nightOnly; uniform vec3 sunDir; uniform vec3 center; uniform vec2 fade; uniform float opacity; uniform float land;
+    fragmentShader: `uniform sampler2D map; uniform sampler2D nightMap; uniform sampler2D seaMap; uniform float hasNight; uniform float nightOnly; uniform float nightAlt; uniform vec3 sunDir; uniform vec3 center; uniform vec2 fade; uniform float opacity; uniform float land;
       varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying vec3 vL;
       void main() {
         vec3 n = normalize(vN);
@@ -2594,7 +2595,7 @@ function makeTile(lv, y, x) {
           vec3 v = normalize(cameraPosition - vW);
           float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * smoothstep(0.004, 0.04, length(cameraPosition) - length(vW));
           vec3 col = nl + vec3(0.3, 0.6, 1.0) * rim * 0.35 * smoothstep(-0.2, 0.4, d);
-          gl_FragColor = vec4(col, opacity * (1.0 - dayMix) * radFade);
+          gl_FragColor = vec4(col, opacity * (1.0 - dayMix) * radFade * nightAlt);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           return;
@@ -2633,12 +2634,13 @@ function makeTile(lv, y, x) {
         // edge-on, and the same glow washed it all out white)
         rim *= smoothstep(0.004, 0.04, length(cameraPosition) - length(vW));
         col += vec3(0.3, 0.6, 1.0) * rim * 0.35 * smoothstep(-0.2, 0.4, d);
-        // the night side: Blue Marble tiles show Black Marble city lights; daytime satellite tiles fade out to reveal
-        // the high-resolution Black Marble city lights on the globe below.
-        vec3 lights = texture2D(nightMap, vUv).rgb * vec3(1.0, 0.82, 0.55) * 1.7 * hasNight;
+        // the night side: Blue Marble tiles show Black Marble city lights; satellite land tiles fade out at orbital
+        // altitude to reveal dark space night + city lights, while at low altitude (< 28 km) they remain seamlessly
+        // shaded at dark pre-dawn/night ground brightness so there is never a harsh seam around local 3D terrain.
+        vec3 lights = texture2D(nightMap, vUv).rgb * vec3(1.0, 0.82, 0.55) * 1.7 * hasNight * nightAlt;
         col = mix(lights + day * 0.03, col, mix(1.0, dayMix, hasNight));
         col = mix(col, skyRef, seaRef);
-        float nightA = hasNight > 0.5 ? 1.0 : mix(land > 0.5 ? 0.0 : 0.55, 1.0, dayMix);
+        float nightA = hasNight > 0.5 ? 1.0 : mix(land > 0.5 ? (1.0 - nightAlt) : 0.55, 1.0, dayMix);
         gl_FragColor = vec4(col, opacity * (1.0 - water) * nightA * radFade);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -2719,7 +2721,9 @@ function updateTiles(dt) {
   }
   // Smooth dissolve-in once a tile is ready; never snap opacity back to 0 on ready tiles
   tiles.forEach(t => { if (t.mesh.visible && t.state === 'ready' && t.uOp.value < 1) t.uOp.value = Math.min(1, t.uOp.value + dt * 3.0); });
-  if (typeof terrCamAltU !== 'undefined' && terrCamAltU) terrCamAltU.value = Math.max(0, camera.position.length() / SCALE - RE);
+  const camAltNow = Math.max(0, camera.position.length() / SCALE - RE);
+  uNightAlt.value = THREE.MathUtils.smoothstep(camAltNow, 5, 28);
+  if (typeof terrCamAltU !== 'undefined' && terrCamAltU) terrCamAltU.value = camAltNow;
   tileClock += dt;
   if (tileClock < 0.22) return;
   tileClock = 0;
@@ -2754,8 +2758,9 @@ function updateTiles(dt) {
   const effectiveSpeed = freeZoom ? Math.min(tileSpeed, 4) : (speed >= 10 ? tileSpeed : Math.min(tileSpeed, 10));
   const gridN = MOBILE ? 4 : 6, halfG = gridN / 2, outerK = MOBILE ? 1.65 : 2.55;
 
-  // Daytime satellite pyramid (Esri World Imagery, fallback GIBS/Sentinel-2)
-  if (sunDot > -0.18) {
+  // Satellite pyramid (Esri World Imagery, fallback GIBS/Sentinel-2): active on day side AND at low altitude (< 28 km)
+  // so night/pre-dawn landings keep crisp seamless terrain all the way to the horizon instead of coarse 500 m night blocks
+  if (sunDot > -0.18 || camAltNow < 28) {
     let desired = -1;
     activeLadder.forEach((lv, i) => {
       if (lv.merc && Math.abs(lat) > 83) return;
@@ -2795,8 +2800,8 @@ function updateTiles(dt) {
     }
   }
 
-  // Nighttime high-res city-lights pyramid (NASA Black Marble z=4..7, up to 500 m/px anywhere on Earth!)
-  if (sunDot < 0.25 && !tilesOff.n) {
+  // Nighttime high-res city-lights pyramid (NASA Black Marble z=4..7, up to 500 m/px — only above ~5 km where 500 m/px looks sharp)
+  if (sunDot < 0.25 && camAltNow > 5 && !tilesOff.n) {
     let nDes = 0;
     NIGHT_LADDER.forEach((lv, i) => { if (lv.res >= need * 0.55) nDes = i; });
     if (nightTop < 0 || nDes > nightTop) nightTop = nDes;
@@ -2828,7 +2833,7 @@ function updateTiles(dt) {
       return;
     }
     const lvIdx = activeLadder.indexOf(t.lv);
-    if (sunDot > -0.18 && lvIdx >= 0 && tileTop >= 0 && lvIdx <= tileTop + 1 && lvIdx >= tileTop - 5) {
+    if ((sunDot > -0.18 || camAltNow < 28) && lvIdx >= 0 && tileTop >= 0 && lvIdx <= tileTop + 1 && lvIdx >= tileTop - 5) {
       const outer = outerK * t.lv.span * DEG * cosLat;
       t.mesh.visible = t.midDir.distanceTo(local) < outer + t.lv.span * DEG * 1.15;
     } else {
@@ -4429,21 +4434,25 @@ function frame() {
     pl.visible = burn && (!jets || onE.length > 13);
     pl.material.uniforms.time.value = ptime;
     const bAlt = p.length() / SCALE - RE;
+    const bGround = TERR ? (([la, lo]) => groundM(la, lo) / 1000)(latLonOf(toFixed(p.clone(), simT))) : 0;
+    const bAgl = Math.max(0, bAlt - bGround);
     pl.material.uniforms.spread.value = 1 + Math.min(4, bAlt / 18);
     pl.material.uniforms.diamonds.value = 1 - smooth(bAlt / 14);
     pl.material.uniforms.vac.value = smooth((bAlt - 30) / 50) * (simT >= bd.sep ? 0.55 : 1);
-    // near the ground the flame is only as long as the room under the engines (the models are enlarged, the altitude is not)
-    const onStack = simT < bd.sep, room = (bAlt * SCALE + (onStack ? 0 : hangNow)) / ((VEH === 'ss' ? 140 : 80) * VS * sc);
+    // near the ground the flame is clamped to actual height above local terrain/pad (AGL, not sea level!) so it never pokes underground
+    const onStack = simT < bd.sep, room = Math.max(0, bAgl * SCALE + (onStack ? 0 : hangNow)) / ((VEH === 'ss' ? 140 : 80) * VS * sc);
     // Max-Q throttle-down visibly softens the Stage 1 plume around 6-15 km, then throttles back up
     const mqDip = onStack ? 1 - (1 - PHYS.s1.mq) * smooth((bAlt - 5) / 2.5) * (1 - smooth((bAlt - 14) / 3)) : 1;
     pl.material.uniforms.spread.value = (1 + Math.min(4, bAlt / 18)) * (0.9 + 0.1 * mqDip);
-    pl.material.uniforms.len.value = Math.min(1 - 0.35 * clamp01(bAlt / 60), onStack ? 0.2 + room : Math.max(0.06, room)) * (0.72 + 0.28 * mqDip);
+    pl.material.uniforms.len.value = Math.min(1 - 0.35 * clamp01(bAlt / 60), onStack ? Math.min(1, 0.04 + room) : room) * (0.72 + 0.28 * mqDip);
+    if (pl.material.uniforms.len.value < 0.008) pl.visible = false;
     if (jets) jets.forEach((j, i) => {                                // (each engine's own jet, by the same schedule as the diagram)
       const u = j.material.uniforms, roomJ = room * 140 / 45, vac = smooth((bAlt - 30) / 50);
       j.visible = onE.includes(i);
       u.time.value = ptime + i * 0.37; u.spread.value = 1 + Math.min(1.5, bAlt / 30);
       u.diamonds.value = 1 - smooth(bAlt / 14); u.vac.value = 0.6 * vac;
-      u.len.value = Math.min(1 - 0.25 * vac, onStack ? 0.2 + roomJ : Math.max(0.06, roomJ));
+      u.len.value = Math.min(1 - 0.25 * vac, onStack ? Math.min(1, 0.04 + roomJ) : roomJ);
+      if (u.len.value < 0.008) j.visible = false;
     });
     // Realistic Falcon 9 leg deployment (~5.2 s before touchdown, locking ~1.4 s out) + aerodynamic grid-fin steering
     const ud = bd.obj.userData, legA = bd.land.kind === 'expend' ? 0 : 2.0 * smooth((simT - (bd.landT - 5.2)) / 3.8), finA = Math.PI / 2 * smooth((simT - bd.sep - 8) / 5);
