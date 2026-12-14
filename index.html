@@ -9997,7 +9997,7 @@
             const hit = _geminiTimelineMap[norm];
             // a {payload}/{company} placeholder belongs only to the rideshare template below - Gemini once put
             // "{payload}" into "Payload deploy start" ("שחרור {payload} מתחיל"); such a text is skipped
-            if (hit && hit[lang] && (norm.includes('{') || !hit[lang].includes('{'))) return hit[lang];
+            if (hit && hit[lang] && (norm.includes('{') || !hit[lang].includes('{'))) return fixMistranslatedPhrasesText(hit[lang], lang);
             // rideshare flights list every satellite as "<satellite> deploys, manifested by <company>" -
             // one template for all of them ({payload} / {company} filled in here)
             const m = /^(.+?) deploys, manifested by (.+)$/i.exec(norm);
@@ -11303,6 +11303,13 @@
             // becomes "פלקון 9"), or as "פלקון הכבד"; the site's Hebrew text calls it "פלקון כבד"
             [/Falcon\s+Heavy/gi, 'פלקון כבד'],
             [/פלקון\s+הכבד/g, 'פלקון כבד'],
+            // Hebrew spaceflight terminology uses "בוסטר" (and "הבוסטרים הצדדיים") rather than
+            // the literal "מאיץ" / "מאיצי הצד" that Gemini and Google Translate default to.
+            // Singular "מאיץ" excludes the verb form "מאיץ את ..." and plural "מאיצים" ("מאיצים את הפיתוח").
+            [/מאיץ\s+השיגור\s*\(\s*ה?בוסטר\s*\)/g, 'הבוסטר'],
+            [/(^|[^\u0590-\u05FF])([וש])מאיצי\s+הצד(?=[^\u0590-\u05FF]|$)/g, '$1$2הבוסטרים הצדדיים'],
+            [/(^|[^\u0590-\u05FF])מאיצי\s+הצד(?=[^\u0590-\u05FF]|$)/g, '$1הבוסטרים הצדדיים'],
+            [/(^|[^\u0590-\u05FF])([וש]?[מבלכ]?ה?)מאיץ(?=[^\u0590-\u05FF]|$)(?!\s+את(?:\s|$))/g, '$1$2בוסטר'],
         ];
         // String-level form of the DOM pass below. Needed because by the time the text is in the
         // page, localizeStarshipTerm has wrapped every "Starship" in its own <span>, splitting a

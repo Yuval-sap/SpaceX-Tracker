@@ -261,6 +261,7 @@ Rules:
 - Program names, exactly as the site already shows them (keep any other program name as it is): {program_terms}
 - "satellite bus" is the satellite platform/chassis, NEVER a road vehicle. Translate that meaning in each language (Hebrew: פלטפורמת הלוויין).
 - "classified" means secret/restricted, not "sorted". "splashdown" is a water landing. "rideshare" is a shared launch.
+- In Hebrew, ALWAYS translate "booster" as "בוסטר" (definite "הבוסטר", plural "בוסטרים", "side boosters" as "הבוסטרים הצדדיים"), NEVER "מאיץ".
 - These descriptions are written before the launch, often from a template. "launched by X" / "launched for X" says whose
   mission it is (who runs or orders it), NOT that it has already flown: translate it as the mission of X / for X (Hebrew:
   "משימה מסווגת של הסוכנות לפיתוח החלל (SDA) עבור..."), never in the past tense. Use the past tense only where the
@@ -465,6 +466,7 @@ Rules:
 - zh must be Simplified Chinese.
 - Keep as-is, untranslated, in every language: SpaceX, Falcon, Falcon 9, Falcon Heavy, Starship,
   Dragon, dates, times, and mission/satellite codes such as USSF-153.
+- In Hebrew, ALWAYS translate "booster" as "בוסטר" ("הבוסטר", "בוסטרים"), NEVER "מאיץ".
 - Do not add labels, markdown, or commentary.
 
 Entries:
@@ -611,6 +613,7 @@ Rules:
 - zh must be Simplified Chinese.
 - Keep as-is in every language: SpaceX, Falcon 9, Falcon Heavy, Dragon, Raptor, Super Heavy, Max Q, MECO,
   SECO, BECO. For "Starship" use exactly: {starship_terms}. For "Starlink" use exactly: {starlink_terms}
+- In Hebrew, ALWAYS use "בוסטר" / "הבוסטר" / "הבוסטרים הצדדיים" for booster / side boosters, NEVER "מאיץ" / "מאיצי הצד".
 - Only an event whose OWN text contains the literal tokens {{payload}} / {{company}} is a template (for
   many satellites): keep those two tokens exactly as written there. Never write curly braces or any
   placeholder into any other explanation - e.g. "Payload deploy start" is about the ship's payload in
