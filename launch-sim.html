@@ -65,13 +65,16 @@
   .gauge b { font: 700 17px 'Orbitron', sans-serif; color: #fff; margin: 2px 0 1px; direction: ltr; height: 21px; line-height: 21px; display: flex; align-items: center; justify-content: center; white-space: nowrap; font-variant-numeric: tabular-nums; }   /* (a fixed slot: a number shrunk to fit leaves the label and unit where they are) */
   .gunit { font: 500 9px 'Rubik', sans-serif; color: var(--muted); }
   .gauge b.long { font-size: 13px; }
-  #eng-svg .e { fill: rgba(255, 255, 255, 0.07); stroke: rgba(255, 255, 255, 0.35); stroke-width: 0.8; transition: fill 0.15s; }
-  #eng-svg .e.on { fill: #f7f8fa; stroke: #fff; }
-  #eng-svg .eng-inner { fill: none; stroke: rgba(255, 255, 255, 0.24); stroke-width: 0.85; }
-  #eng-svg .eng-arc { fill: none; stroke: rgba(255, 255, 255, 0.16); stroke-width: 3.2; stroke-linecap: butt; stroke-dasharray: 207.3 276.5; transform: rotate(135deg); transform-origin: 50px 50px; transition: stroke 0.2s; }
-  #eng-svg .eng-tick { stroke: rgba(255, 255, 255, 0.22); stroke-width: 2.2; stroke-linecap: butt; transition: stroke 0.2s; }
-  #eng-svg.firing .eng-arc { stroke: #f7f8fa; }
-  #eng-svg.firing .eng-tick { stroke: #f7f8fa; }
+  #eng-svg .eng-bg { fill: rgba(10, 12, 16, 0.42); }
+  #eng-svg .e { fill: rgba(255, 255, 255, 0.28); stroke: none; transition: fill 0.15s; }
+  #eng-svg .e.on { fill: #ffffff; stroke: none; filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.65)); }
+  #eng-svg .eng-inner { fill: none; stroke: rgba(255, 255, 255, 0.34); stroke-width: 0.9; }
+  #eng-svg .eng-arc { fill: none; stroke: rgba(255, 255, 255, 0.28); stroke-width: 3.2; stroke-linecap: butt; stroke-dasharray: 207.3 276.5; transform: rotate(135deg); transform-origin: 50px 50px; transition: stroke 0.2s; }
+  #eng-svg .eng-arc-fill { fill: none; stroke: #ffffff; stroke-width: 3.2; stroke-linecap: butt; stroke-dasharray: 0 276.5; transform: rotate(135deg); transform-origin: 50px 50px; transition: stroke-dasharray 0.2s linear; }
+  #eng-svg .eng-tick { stroke: rgba(255, 255, 255, 0.30); stroke-width: 2.2; stroke-linecap: butt; transition: stroke 0.2s; }
+  #eng-svg .eng-tick.start { stroke: #ffffff; }
+  #eng-svg.firing .eng-tick.end { stroke: rgba(255, 255, 255, 0.55); }
+  #eng-svg.firing.full .eng-tick.end { stroke: #ffffff; }
 
   #events { top: 16px; left: 16px; width: 300px; max-height: calc(100vh - 170px); overflow: auto; padding: 10px; scrollbar-width: thin; }
   #events h3 { margin: 4px 8px 8px; font-size: 13px; color: var(--muted); font-weight: 500; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -212,7 +215,7 @@
     <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="gtrack" cx="50" cy="50" r="44"/><circle class="gfill" id="spd-arc" cx="50" cy="50" r="44"/></svg><div class="gtxt"><span class="glbl" id="spd-l"></span><b id="spd">0</b><span class="gunit" id="spd-u"></span></div></div>
     <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="gtrack" cx="50" cy="50" r="44"/><circle class="gfill" id="alt-arc" cx="50" cy="50" r="44"/></svg><div class="gtxt"><span class="glbl" id="alt-l"></span><b id="alt">0</b><span class="gunit" id="alt-u"></span></div></div>
     <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="gtrack" cx="50" cy="50" r="44"/><circle class="gfill" id="g-arc" cx="50" cy="50" r="44"/></svg><div class="gtxt"><span class="glbl" id="g-l"></span><b id="gval">0.0</b><span class="gunit">G</span></div></div>
-    <div class="gauge eng"><svg viewBox="0 0 100 100" id="eng-svg" aria-hidden="true"><circle class="eng-arc" cx="50" cy="50" r="44"/><line class="eng-tick" x1="18.0" y1="82.0" x2="21.7" y2="78.3"/><line class="eng-tick" x1="82.0" y1="82.0" x2="78.3" y2="78.3"/><circle class="eng-inner" cx="50" cy="50" r="38.5"/></svg></div>
+    <div class="gauge eng"><svg viewBox="0 0 100 100" id="eng-svg" aria-hidden="true"><circle class="eng-bg" cx="50" cy="50" r="49"/><circle class="eng-arc" cx="50" cy="50" r="44"/><circle class="eng-arc-fill" id="eng-arc-fill" cx="50" cy="50" r="44"/><line class="eng-tick start" x1="17.8" y1="82.2" x2="22.0" y2="78.0"/><line class="eng-tick end" x1="82.2" y1="82.2" x2="78.0" y2="78.0"/><circle class="eng-inner" cx="50" cy="50" r="39.2"/></svg></div>
   </div>
   <button type="button" id="hud-fold"></button>
 </div>
@@ -3692,7 +3695,10 @@ function feltG(fn, t) {
 const ENG = (() => {
   const ring = (n, r, sz, off = 0) => Array.from({ length: n }, (_, i) => { const a = off + i / n * Math.PI * 2 - Math.PI / 2; return [50 + Math.cos(a) * r, 50 + Math.sin(a) * r, sz]; });
   return {
-    sh: ring(3, 6.5, 4.4).concat(ring(10, 18, 4.4), ring(20, 31, 4.2, Math.PI / 20)),   // Super Heavy: 3 + 10 + 20
+    // Super Heavy: 3 + 10 + 20 matching SpaceX webcast orientation (inner 3 inverted triangle,
+    // middle 10 offset by 18° so two flank top/bottom and single engines sit at 3 & 9 o'clock,
+    // outer 20 offset by 9° so two flank top/bottom)
+    sh: ring(3, 7.6, 4.5, Math.PI / 3).concat(ring(10, 19.6, 4.4, Math.PI / 10), ring(20, 31.8, 4.15, Math.PI / 20)),
     ss: ring(3, 9, 6.2).concat(ring(3, 27, 10.5, Math.PI / 3)),                    // Starship: 3 sea-level + 3 vacuum
     f9: [[50, 50, 6.8]].concat(ring(8, 25.5, 6.8, Math.PI / 8)),                    // Falcon 9: the octaweb (22.5° offset, matching SpaceX HUD)
     mvac: [[50, 50, 22]],                                                         // a second stage's one vacuum engine
@@ -3830,7 +3836,10 @@ let engKey = '';
 function drawEngines(st) {
   const key = st.lay + ':' + st.on.join(','); if (key === engKey) return; engKey = key;
   const svg = $('eng-svg'), on = new Set(st.on), ns = 'http://www.w3.org/2000/svg';
+  const total = ENG[st.lay].length || 1;
   svg.classList.toggle('firing', st.on.length > 0);
+  svg.classList.toggle('full', st.on.length >= total);
+  gaugeArc('eng-arc-fill', st.on.length / total);
   svg.querySelectorAll('.e').forEach(n => n.remove());
   ENG[st.lay].forEach(([x, y, r], i) => { const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', x); c.setAttribute('cy', y); c.setAttribute('r', r); c.setAttribute('class', on.has(i) ? 'e on' : 'e'); svg.appendChild(c); });
 }
@@ -4350,9 +4359,23 @@ function frame() {
         d.addScaledVector(h, Math.tan(Math.max(-0.5, Math.min(0.5, lean)))).normalize();
       }
       if (shipCatch) {
+        // Rotate smoothly around the ship's body axis from approach attitude (belly north)
+        // to tower-catch attitude (belly south, away from the tower) so there is never an
+        // antipodal 180° lerp snap mid-flip.
         const south = groundBasis(padFixed).south.transformDirection(earthGroup.matrixWorld);
-        const want = south, k = smooth((simT - (F + 3)) / 6);
-        if (k > 0) shipZ.lerp(want, k).normalize();
+        const k = smooth((simT - (F + 0.5)) / 8.5);
+        if (k > 0) {
+          const axis = d.clone().normalize();
+          const z0 = shipZ.clone().sub(axis.clone().multiplyScalar(shipZ.dot(axis)));
+          const w0 = south.clone().sub(axis.clone().multiplyScalar(south.dot(axis)));
+          if (z0.lengthSq() > 1e-6 && w0.lengthSq() > 1e-6) {
+            z0.normalize(); w0.normalize();
+            const dot = Math.max(-1, Math.min(1, z0.dot(w0)));
+            const crossDot = new THREE.Vector3().crossVectors(z0, w0).dot(axis);
+            const ang = dot < -0.95 ? Math.PI : Math.atan2(crossDot, dot);
+            shipZ = z0.clone().applyAxisAngle(axis, ang * k);
+          }
+        }
       }
     }
     // a caught ship rests on its two side catch pins directly on top of the tower's chopstick catch rails
