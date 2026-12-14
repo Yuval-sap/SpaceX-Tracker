@@ -1424,6 +1424,31 @@
         .mission-card > img.scale-\[1\.06\].origin-bottom {
             clip-path: inset(5.66% 2.83% 0 2.83%);
         }
+        /* Starship outer card orbital photo (16:9): frame Earth's limb and the full vehicle
+           in the upper portion of the card above the title/fade without horizontal cropping. */
+        .mission-card > img.starship-card-orbit {
+            top: 0;
+            left: 0;
+            right: auto;
+            bottom: auto;
+            width: 100%;
+            height: 64%;
+            transform: none;
+            clip-path: none;
+            -webkit-clip-path: none;
+            object-fit: cover;
+            object-position: 55% 48%;
+            -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+            mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+        }
+        #past-launches-grid .mission-card > img.starship-card-orbit {
+            height: 74%;
+        }
+        html.in-app .app-list .mission-card > img.starship-card-orbit {
+            height: 100%;
+            -webkit-mask-image: none;
+            mask-image: none;
+        }
 
         /* Mobile carousel: keep the first/last upcoming card fully visible.
            scroll-snap alone targets the content edge and ignores padding unless
@@ -19984,6 +20009,9 @@
             dragon: "dragon-launch-pad.jpg",
             vandenberg: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQiaqeG_lyxoLQjmQKwPVJyerJwpKr-Ngj-5Di6yihsBR45pKUcJwkpqvaG&s=10"
         };
+        // Outer launch-card photo for Starship missions (upcoming + past cards only). The inner
+        // mission detail modal, hero banner, and poster keep FALLBACK_IMAGES.starship unchanged.
+        const STARSHIP_CARD_IMAGE = "starship-card-orbit.jpg";
 
         // LL2 only has an official mission_patches entry for a fraction of Starlink/Starship
         // launches (its data just isn't fully up to date for these), so those two categories
@@ -27643,8 +27671,10 @@ setTimeout(() => {
                 card.dataset.missionId = m.id;
                 card.dataset.category = m.category;
                 card.style = `animation-delay: ${idx * 100}ms;`;
+                const isStarshipOrbitCard = m.category === 'starship';
+                const cardImgSrc = isStarshipOrbitCard ? STARSHIP_CARD_IMAGE : m.image;
                 card.innerHTML = `
-                    <img src="${escapeHtml(m.image)}" onerror="this.src='${FALLBACK_IMAGES[m.category] || FALLBACK_IMAGES.falcon}'" class="absolute inset-0 w-full h-full object-cover object-[center_19%] scale-[1.1] origin-bottom" ${cardImgPosStyle(m.image)} alt="${escapeHtml(m.name)}">
+                    <img src="${escapeHtml(cardImgSrc)}" onerror="this.src='${FALLBACK_IMAGES[m.category] || FALLBACK_IMAGES.falcon}'" class="absolute inset-0 w-full h-full object-cover ${isStarshipOrbitCard ? 'starship-card-orbit' : 'object-[center_19%] scale-[1.1] origin-bottom'}" ${isStarshipOrbitCard ? '' : cardImgPosStyle(m.image)} alt="${escapeHtml(m.name)}">
                     <div class="absolute inset-0 z-10 mission-card-fade pointer-events-none"></div>
                     <div class="relative z-20 flex flex-col justify-end min-h-[356px] p-5 pb-1 md:pb-5 pt-[182px]">
                         <div>
@@ -27787,8 +27817,10 @@ setTimeout(() => {
                 const detailsLabel = hasVideo
                     ? (pastCardDict.watchDetailsVideo || LAUNCH_LABEL_I18N.en.watchDetailsVideo)
                     : (pastCardDict.viewMissionDetails || LAUNCH_LABEL_I18N.en.viewMissionDetails);
+                const isStarshipOrbitCard = m.category === 'starship';
+                const cardImgSrc = isStarshipOrbitCard ? STARSHIP_CARD_IMAGE : m.image;
                 card.innerHTML = `
-                    <img src="${escapeHtml(m.image)}" onerror="this.src='${FALLBACK_IMAGES[m.category] || FALLBACK_IMAGES.falcon}'" class="absolute inset-0 w-full h-full object-cover ${imgTopAnchored(m.image) ? 'object-top origin-top' : 'object-[center_21%] origin-bottom'} scale-[1.06]" alt="${escapeHtml(m.name)}" draggable="false" style="-webkit-user-drag: none;">
+                    <img src="${escapeHtml(cardImgSrc)}" onerror="this.src='${FALLBACK_IMAGES[m.category] || FALLBACK_IMAGES.falcon}'" class="absolute inset-0 w-full h-full object-cover ${isStarshipOrbitCard ? 'starship-card-orbit' : `${imgTopAnchored(m.image) ? 'object-top origin-top' : 'object-[center_21%] origin-bottom'} scale-[1.06]`}" alt="${escapeHtml(m.name)}" draggable="false" style="-webkit-user-drag: none;">
                     <div class="absolute -inset-px z-10 mission-card-fade pointer-events-none"></div>
                     <div class="relative z-20 flex flex-col justify-end min-h-[311px] p-5 pt-[182px]">
                         <div>
