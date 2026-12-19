@@ -1473,16 +1473,54 @@
         #past-launches-grid .mission-card:active {
             box-shadow: 0 8px 16px -8px rgba(16, 185, 129, 0.3), 0 0 8px 1px rgba(16, 185, 129, 0.2);
         }
-        /* Same shrink-to-fit fix as #past-launches-grid above, but scoped to mobile only:
-           #documentary-strip only stays a real horizontal scroller (overflow-x-auto, so the
-           browser also computes overflow-y:auto - see #past-launches-grid's own comment on that)
-           below md, switching to overflow-visible md:grid at md+ where the full-size glow was
-           never actually clipped. Its pb-4 (16px) is nowhere near the ~45px the full glow needs
-           below the card, cutting it off at the bottom on mobile. */
-        @media (max-width: 767px) {
-            #documentary-strip .mission-card:hover,
-            #documentary-strip .mission-card:active {
-                box-shadow: 0 8px 16px -8px rgba(16, 185, 129, 0.3), 0 0 8px 1px rgba(16, 185, 129, 0.2);
+        /* Same shrink-to-fit hover glow as #past-launches-grid above at all widths now that
+           #documentary-strip stays a horizontal carousel on desktop too (keeping the original
+           4-card sizing while scrolling horizontally to Episode 5+). */
+        #documentary-strip .mission-card:hover,
+        #documentary-strip .mission-card:active {
+            box-shadow: 0 8px 16px -8px rgba(16, 185, 129, 0.3), 0 0 8px 1px rgba(16, 185, 129, 0.2);
+        }
+        /* Desktop full-bleed horizontal carousel for #documentary-strip — matches #past-launches-grid
+           and .milestones-scrollbox: heading stays in the padded column, cards align flush with the
+           heading at rest (via ::before/::after spacers), each card keeps its exact original
+           lg:grid-cols-4 / md:grid-cols-2 width, and Episode 5+ peeks smoothly into the gutter. */
+        @media (min-width: 768px) {
+            .doc-bleed {
+                --doc-edge-pad: calc(max(0px, (100vw - 1536px) / 2) + 2rem);
+                overflow: visible;
+                container-type: inline-size;
+            }
+            #documentary-strip {
+                width: auto;
+                max-width: none;
+                margin-left: calc(-1 * var(--doc-edge-pad)) !important;
+                margin-right: calc(-1 * var(--doc-edge-pad)) !important;
+                padding-left: 0 !important;
+                padding-right: 0 !important;
+                scroll-padding-inline-start: var(--doc-edge-pad) !important;
+                scroll-padding-inline-end: var(--doc-edge-pad) !important;
+            }
+            #documentary-strip::before,
+            #documentary-strip::after {
+                content: '';
+                flex: 0 0 var(--doc-edge-pad);
+                width: var(--doc-edge-pad);
+                pointer-events: none;
+            }
+            #documentary-strip::before {
+                margin-inline-end: -1.25rem;
+            }
+            #documentary-strip::after {
+                margin-inline-start: -1.25rem;
+            }
+            #documentary-strip > .mission-card {
+                width: calc((100cqw - 1.25rem) / 2);
+                flex: 0 0 auto;
+            }
+        }
+        @media (min-width: 1024px) {
+            #documentary-strip > .mission-card {
+                width: calc((100cqw - 3 * 1.25rem) / 4);
             }
         }
 
@@ -1676,18 +1714,13 @@
         body:not(.light-theme) .mission-card {
             box-shadow: 0 15px 30px -8px rgba(148, 163, 184, 0.12), 0 6px 14px -6px rgba(148, 163, 184, 0.08), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
         }
-        /* This resting shadow (unlike the hover/active glow, already shrunk for #documentary-strip
-           elsewhere in this file) is on every mission-card unconditionally, at rest, with no
-           hover/tap needed - so it was always clipped by the scroll container's 16px pb-4 on
-           mobile (needs ~40px), not just something that showed up on interaction. Same shrink-to-
-           fit treatment, same reasoning as the hover glow's own comment. */
-        @media (max-width: 767px) {
-            #documentary-strip .mission-card {
-                box-shadow: 0 8px 10px -4px rgba(0, 0, 0, 0.1), 0 3px 4px -3px rgba(0, 0, 0, 0.1);
-            }
-            body:not(.light-theme) #documentary-strip .mission-card {
-                box-shadow: 0 6px 12px -5px rgba(148, 163, 184, 0.12), 0 3px 6px -4px rgba(148, 163, 184, 0.08), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
-            }
+        /* Resting shadow shrunk to fit inside the horizontal scroll container at all widths
+           so the bottom shadow is never clipped by overflow-x-auto. */
+        #documentary-strip .mission-card {
+            box-shadow: 0 8px 10px -4px rgba(0, 0, 0, 0.1), 0 3px 4px -3px rgba(0, 0, 0, 0.1);
+        }
+        body:not(.light-theme) #documentary-strip .mission-card {
+            box-shadow: 0 6px 12px -5px rgba(148, 163, 184, 0.12), 0 3px 6px -4px rgba(148, 163, 184, 0.08), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
         }
 
         /* The info tab's boxes (Starlink, Good to know, the milestones, the patches strip, the booster table, the recovery
@@ -3708,7 +3741,9 @@
             box-shadow: 0 18px 34px -8px rgba(0, 0, 0, 0.6), 0 8px 18px -6px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 140, 80, 0.08) inset !important;
         }
         body.mars-theme #past-launches-grid .mission-card:hover,
-        body.mars-theme #past-launches-grid .mission-card:active {
+        body.mars-theme #past-launches-grid .mission-card:active,
+        body.mars-theme #documentary-strip .mission-card:hover,
+        body.mars-theme #documentary-strip .mission-card:active {
             box-shadow: 0 8px 16px -8px rgba(255, 107, 53, 0.35), 0 0 8px 1px rgba(255, 107, 53, 0.25) !important;
         }
         body.mars-theme .milestone-card:hover,
@@ -4165,7 +4200,9 @@
             box-shadow: 0 18px 34px -8px rgba(0, 0, 0, 0.65), 0 8px 18px -6px rgba(0, 0, 0, 0.48), 0 1px 0 rgba(106, 191, 251, 0.08) inset !important;
         }
         body.moon-theme #past-launches-grid .mission-card:hover,
-        body.moon-theme #past-launches-grid .mission-card:active {
+        body.moon-theme #past-launches-grid .mission-card:active,
+        body.moon-theme #documentary-strip .mission-card:hover,
+        body.moon-theme #documentary-strip .mission-card:active {
             box-shadow: 0 8px 16px -8px rgba(63, 169, 245, 0.3), 0 0 8px 1px rgba(63, 169, 245, 0.2) !important;
         }
         body.moon-theme .milestone-card:hover,
@@ -16037,9 +16074,9 @@
                 </div>
             </div>
 
-            <div class="relative -mx-4 px-4 md:mx-0 md:px-0">
+            <div class="relative -mx-4 px-4 md:mx-0 md:px-0 doc-bleed">
                 <div id="documentary-strip"
-                    class="flex md:grid md:grid-cols-2 lg:grid-cols-5 gap-4 md:gap-5 overflow-x-auto pb-4 md:pb-0 hide-scrollbar snap-x snap-mandatory md:overflow-visible">
+                    class="flex gap-4 md:gap-5 overflow-x-auto pb-4 md:pt-3 md:pb-7 hide-scrollbar snap-x snap-mandatory">
                     <a href="https://www.youtube.com/watch?v=-a0ecQMq-rM" target="_blank"
                         onclick="return openDocVideoModal('-a0ecQMq-rM', event)"
                         class="mission-card relative w-[85vw] max-w-[320px] md:w-auto md:max-w-none bg-zinc-900 border border-zinc-800/80 hover:border-zinc-700 rounded-3xl overflow-hidden snap-start shrink-0 cursor-pointer no-underline min-h-[367px]">
@@ -33669,6 +33706,11 @@ setTimeout(() => {
             if (launchSitesGrid && typeof enableDragScroll === 'function' && !launchSitesGrid.dataset.dragEnabled) {
                 enableDragScroll(launchSitesGrid);
                 launchSitesGrid.dataset.dragEnabled = 'true';
+            }
+            const docStrip = document.getElementById('documentary-strip');
+            if (docStrip && typeof enableDragScroll === 'function' && !docStrip.dataset.dragEnabled) {
+                enableDragScroll(docStrip);
+                docStrip.dataset.dragEnabled = 'true';
             }
             initStickyCountdown();
             initStickyStatusBreakdown();
