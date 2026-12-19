@@ -4740,6 +4740,39 @@
             line-height: 1.1;
             white-space: nowrap;
         }
+        .hs-cd.is-tplus {
+            color: #34d399;
+        }
+        .hs-sub.hs-sub-live {
+            color: #34d399;
+            font-weight: 600;
+        }
+        .hs-sub.hs-sub-hold {
+            color: #fbbf24;
+            font-weight: 600;
+        }
+        .hs-sub-live-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #10b981;
+            box-shadow: 0 0 7px rgba(16, 185, 129, 0.85);
+            flex-shrink: 0;
+            animation: pulse 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        .hs-sub-stage {
+            unicode-bidi: isolate;
+            flex-shrink: 0;
+            font-weight: 700;
+        }
+        .hs-sub-explain {
+            unicode-bidi: isolate;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-width: 0;
+            color: #d4d4d8;
+            font-weight: 500;
+        }
         .hs-swap-btn {
             width: 26px;
             height: 26px;
@@ -4774,6 +4807,10 @@
         body.light-theme .hs-eyebrow { color: #047857; }
         body.light-theme .hs-title { color: #0f172a; }
         body.light-theme .hs-sub { color: #475569; }
+        body.light-theme .hs-sub.hs-sub-live,
+        body.light-theme .hs-cd.is-tplus { color: #047857; }
+        body.light-theme .hs-sub.hs-sub-hold { color: #b45309; }
+        body.light-theme .hs-sub-explain { color: #334155; }
         body.light-theme .hs-cd { color: #1e293b; }
         body.light-theme .hs-live-pill { color: #dc2626; background: rgba(239, 68, 68, 0.10); border-color: rgba(220, 38, 38, 0.35); }
         body.light-theme .hs-thumb { border-color: rgba(15, 23, 42, 0.12); }
@@ -4793,7 +4830,10 @@
             border-color: rgba(255, 140, 90, 0.70);
             box-shadow: 0 6px 22px rgba(255, 107, 53, 0.22);
         }
-        body.mars-theme .hs-eyebrow { color: #ff9a6c; }
+        body.mars-theme .hs-eyebrow,
+        body.mars-theme .hs-sub.hs-sub-live,
+        body.mars-theme .hs-cd.is-tplus { color: #ff9a6c; }
+        body.mars-theme .hs-sub-live-dot { background: #ff6b35; box-shadow: 0 0 7px rgba(255, 107, 53, 0.85); }
         body.mars-theme .hs-swap-btn {
             background: rgba(255, 107, 53, 0.18);
             border-color: rgba(255, 140, 90, 0.48);
@@ -4810,7 +4850,10 @@
             border-color: rgba(106, 191, 251, 0.70);
             box-shadow: 0 6px 22px rgba(63, 169, 245, 0.22);
         }
-        body.moon-theme .hs-eyebrow { color: #7cc7fc; }
+        body.moon-theme .hs-eyebrow,
+        body.moon-theme .hs-sub.hs-sub-live,
+        body.moon-theme .hs-cd.is-tplus { color: #7cc7fc; }
+        body.moon-theme .hs-sub-live-dot { background: #3fa9f5; box-shadow: 0 0 7px rgba(63, 169, 245, 0.85); }
         body.moon-theme .hs-swap-btn {
             background: rgba(63, 169, 245, 0.18);
             border-color: rgba(106, 191, 251, 0.48);
@@ -4932,12 +4975,25 @@
         .hs-swap-card.hs-card-pop .hs-swap-btn i {
             animation: hsSwapSpin 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
         }
+        /* Final-minute calm red border pulse on the parallel swap card (T-60s to T-0),
+           matching #countdown-box.t5-alert's exact border-pulse-calm rhythm and stopping at liftoff. */
+        .hs-swap-card.hs-t1-alert {
+            border-color: rgba(239, 68, 68, 0.45) !important;
+            animation: border-pulse-calm 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        .hs-swap-card.hs-t1-alert .hs-cd {
+            color: #f87171;
+        }
+        body.light-theme .hs-swap-card.hs-t1-alert .hs-cd {
+            color: #dc2626;
+        }
         @media (prefers-reduced-motion: reduce) {
             #hero-banner.hs-swapping .hs-sweep-beam,
             #hero-banner.hs-swapping .hero-main-content,
             #hero-banner.hs-swapping #hero-image,
             .hs-swap-card.hs-card-pop,
-            .hs-swap-card.hs-card-pop .hs-swap-btn i {
+            .hs-swap-card.hs-card-pop .hs-swap-btn i,
+            .hs-swap-card.hs-t1-alert {
                 animation: none !important;
             }
         }
@@ -27817,23 +27873,179 @@
             }
         }
 
+        function getParallelMissionMilestone(m, elapsedSec, lang) {
+            if (!m) return null;
+            const key = (lang || 'en').toLowerCase().split('-')[0];
+            const fullName = m.patchTagName || m.name || '';
+
+            // 1. Real per-mission SpaceX timeline (either currently loaded in memory or cached per mission id)
+            let tlData = null;
+            if (typeof realTimelineMatchesMission === 'function' && realTimelineMatchesMission(fullName) && realMissionTimelineData) {
+                tlData = realMissionTimelineData;
+            } else if (typeof readStoredTimelines === 'function' && m.id) {
+                const stored = readStoredTimelines()[m.id];
+                if (stored && stored.postLaunchTimeline && stored.postLaunchTimeline.length) tlData = stored;
+            }
+            if (tlData && Array.isArray(tlData.postLaunchTimeline) && tlData.postLaunchTimeline.length) {
+                const entries = tlData.postLaunchTimeline;
+                let current = null;
+                for (const entry of entries) {
+                    if ((entry.seconds || 0) > elapsedSec) break;
+                    current = entry;
+                }
+                if (current) {
+                    const tailSec = /starship/i.test(fullName) ? (typeof TIMELINE_TAIL_MS !== 'undefined' ? TIMELINE_TAIL_MS / 1000 : 300) : 60;
+                    const isLast = current === entries[entries.length - 1];
+                    if (!isLast || (elapsedSec - (current.seconds || 0)) <= tailSec) {
+                        const english = typeof splitRealTimelineEventText === 'function' ? splitRealTimelineEventText(current.event) : { title: current.event, explain: '' };
+                        const localized = (typeof splitRealTimelineEventText === 'function' && typeof localizeRealTimelineEventLabel === 'function')
+                            ? splitRealTimelineEventText(localizeRealTimelineEventLabel(current.event, key))
+                            : { title: english.title, explain: '' };
+                        let evId = typeof identifyRealTimelineEventId === 'function' ? identifyRealTimelineEventId(current.event) : null;
+                        if ((evId === 'payloadDeployStart' || evId === 'payloadDeployComplete') && /starlink/i.test(fullName) && /starship/i.test(fullName)) {
+                            evId = evId === 'payloadDeployStart' ? 'starlinkV3DeployStart' : 'starlinkV3DeployComplete';
+                        }
+                        let explain = localized.explain || (typeof fallbackRealTimelineExplain === 'function' ? fallbackRealTimelineExplain(evId, key) : '');
+                        const gem = typeof geminiTimelineExplain === 'function' ? geminiTimelineExplain(current.event, key) : '';
+                        if (gem && (!explain || (key !== 'en' && explain === english.explain))) explain = gem;
+                        return { label: english.title || current.event, explain: explain || '' };
+                    }
+                }
+            }
+
+            // 2. Fallback fixed timeline for Falcon 9 Starlink ASDS missions
+            const hasAsds = m.category === 'starlink' && typeof m.landing === 'string' &&
+                (m.landing.includes('ASDS') || m.landing.includes('Drone Ship'));
+            if (hasAsds && typeof getCurrentMissionMilestone === 'function') {
+                const ms = getCurrentMissionMilestone(elapsedSec, lang);
+                if (ms) return { label: ms.label, explain: ms.explain || '' };
+            }
+            return null;
+        }
+
+        function getParallelCardDisplayState(m, nowMs, lang) {
+            const key = (lang || 'en').toLowerCase().split('-')[0];
+            const dict = LAUNCH_LABEL_I18N[key] || LAUNCH_LABEL_I18N.en;
+            const baseSite = typeof siteBaseOnly === 'function' ? siteBaseOnly(m.site) : m.site;
+            const locSite = typeof localizeSiteStr === 'function' ? localizeSiteStr(baseSite, lang) : baseSite;
+            const localTime = formatParallelLocalTime(m.date);
+            const preSubHtml = `<span class="hs-sub-site" dir="auto">${escapeHtml(locSite)}</span>${localTime ? `<span class="hs-sub-sep" aria-hidden="true">·</span><span class="hs-sub-time" dir="ltr">${escapeHtml(localTime)}</span>` : ''}`;
+
+            const tMs = new Date(m.date).getTime();
+            const isHoldLike = String(m.status || '').includes('Hold') || String(m.status || '').includes('Delayed');
+            if (isHoldLike) {
+                const holdText = dict.holdDelayed || LAUNCH_LABEL_I18N.en.holdDelayed;
+                const cd = isNaN(tMs) || tMs <= nowMs ? holdText : formatParallelCardTimer(m, nowMs).text;
+                return {
+                    isLive: false,
+                    isTPlus: false,
+                    subClass: 'hs-sub hs-sub-hold',
+                    timerText: cd,
+                    subKey: 'hold:' + holdText,
+                    subHtml: `<span class="hs-sub-site" dir="auto">${escapeHtml(holdText)}</span>`
+                };
+            }
+
+            if (isNaN(tMs)) {
+                return {
+                    isLive: false,
+                    isTPlus: false,
+                    subClass: 'hs-sub',
+                    timerText: 'TBD',
+                    subKey: 'pre:' + locSite + '|' + localTime,
+                    subHtml: preSubHtml
+                };
+            }
+
+            const diff = tMs - nowMs;
+            if (diff > 0) {
+                return {
+                    isLive: false,
+                    isTPlus: false,
+                    isT1Alert: diff <= 60 * 1000,
+                    subClass: 'hs-sub',
+                    timerText: formatParallelCardTimer(m, nowMs).text,
+                    subKey: 'pre:' + locSite + '|' + localTime,
+                    subHtml: preSubHtml
+                };
+            }
+
+            // T-0 has passed: verify this launch is actually flying (same guard as updateHeroCountdown)
+            const lastLive = typeof readLiveStatusAt === 'function' ? readLiveStatusAt()[String(m.id)] : 0;
+            const confirmedLive = m.status === 'In Progress' ||
+                (typeof liveStatusSince === 'function' && liveStatusSince(m.id, tMs)) ||
+                (lastLive && lastLive >= tMs - 20 * 60 * 1000);
+            if (!confirmedLive) {
+                const checking = dict.checkingStatus || LAUNCH_LABEL_I18N.en.checkingStatus || 'Checking status...';
+                return {
+                    isLive: false,
+                    isTPlus: false,
+                    subClass: 'hs-sub',
+                    timerText: '...',
+                    subKey: 'chk:' + checking,
+                    subHtml: `<span class="hs-sub-site" dir="auto">${escapeHtml(checking)}</span>`
+                };
+            }
+
+            const elapsedSec = Math.max(0, Math.floor(-diff / 1000));
+            const tPlusText = typeof formatTPlusClock === 'function'
+                ? formatTPlusClock(elapsedSec)
+                : formatParallelCardTimer(m, nowMs).text;
+            const milestone = getParallelMissionMilestone(m, elapsedSec, lang);
+            let stageText = '';
+            let explainText = '';
+            if (milestone && milestone.label) {
+                stageText = milestone.label;
+                if (key !== 'en' && milestone.explain && milestone.explain.toLowerCase() !== milestone.label.toLowerCase()) {
+                    explainText = milestone.explain;
+                }
+            } else if (elapsedSec < 180) {
+                stageText = dict.launchNow || LAUNCH_LABEL_I18N.en.launchNow || 'LIFTOFF';
+            } else {
+                stageText = dict.missionInProgress || LAUNCH_LABEL_I18N.en.missionInProgress || 'MISSION IN PROGRESS';
+            }
+
+            const liveSubHtml = `<span class="hs-sub-live-dot" aria-hidden="true"></span><span class="hs-sub-stage" dir="auto">${escapeHtml(stageText)}</span>${explainText ? `<span class="hs-sub-sep" aria-hidden="true">·</span><span class="hs-sub-explain" dir="auto">${escapeHtml(explainText)}</span>` : ''}`;
+            return {
+                isLive: true,
+                isTPlus: true,
+                subClass: 'hs-sub hs-sub-live',
+                timerText: tPlusText,
+                subKey: 'live:' + stageText + '|' + explainText,
+                subHtml: liveSubHtml
+            };
+        }
+
         function updateHeroParallelCardTimers() {
             const container = document.getElementById('hero-parallel-cards');
             if (!container || container.classList.contains('hidden')) return;
             const nowMs = Date.now();
-            const pDict = getHeroParallelDict(document.documentElement.lang);
+            const lang = document.documentElement.lang || 'en';
+            const pDict = getHeroParallelDict(lang);
             container.querySelectorAll('.hs-swap-card[data-hs-id]').forEach(btn => {
                 const id = btn.dataset.hsId;
                 const m = heroParallelMissions.find(x => String(x.id) === String(id));
                 if (!m) return;
-                const { isLive, text } = formatParallelCardTimer(m, nowMs);
+                const st = getParallelCardDisplayState(m, nowMs, lang);
+                btn.classList.toggle('hs-t1-alert', !!st.isT1Alert);
                 const cdEl = btn.querySelector('.hs-cd');
-                if (cdEl && cdEl.textContent !== text) cdEl.textContent = text;
+                if (cdEl) {
+                    if (cdEl.textContent !== st.timerText) cdEl.textContent = st.timerText;
+                    cdEl.classList.toggle('is-tplus', st.isTPlus);
+                }
                 const livePill = btn.querySelector('.hs-live-pill');
                 if (livePill) {
-                    livePill.classList.toggle('hidden', !isLive);
+                    livePill.classList.toggle('hidden', !st.isLive);
                     const lbl = livePill.querySelector('.hs-live-lbl');
                     if (lbl && lbl.textContent !== pDict.inFlight) lbl.textContent = pDict.inFlight;
+                }
+                const subEl = btn.querySelector('.hs-sub');
+                if (subEl) {
+                    if (subEl.className !== st.subClass) subEl.className = st.subClass;
+                    if (subEl.dataset.subKey !== st.subKey) {
+                        subEl.dataset.subKey = st.subKey;
+                        subEl.innerHTML = st.subHtml;
+                    }
                 }
             });
         }
@@ -27860,6 +28072,19 @@
                 return;
             }
 
+            // Prefetch each parallel mission's real SpaceX post-launch timeline so its live status
+            // updates seamlessly in the swap card as soon as liftoff occurs.
+            if (typeof timelineForMission === 'function') {
+                others.forEach(m => {
+                    const cached = typeof readStoredTimelines === 'function' ? readStoredTimelines()[m.id] : null;
+                    if (!cached) {
+                        timelineForMission(m).then(tl => {
+                            if (tl) updateHeroParallelCardTimers();
+                        }).catch(() => { });
+                    }
+                });
+            }
+
             const lang = document.documentElement.lang || 'en';
             const pDict = getHeroParallelDict(lang);
             const nowMs = Date.now();
@@ -27871,24 +28096,21 @@
                     : (m.image || FALLBACK_IMAGES[m.category] || FALLBACK_IMAGES.falcon);
                 const fallbackSrc = FALLBACK_IMAGES[m.category] || FALLBACK_IMAGES.falcon;
                 const title = typeof localizeMissionName === 'function' ? localizeMissionName(m.name, lang) : m.name;
-                const baseSite = typeof siteBaseOnly === 'function' ? siteBaseOnly(m.site) : m.site;
-                const locSite = typeof localizeSiteStr === 'function' ? localizeSiteStr(baseSite, lang) : baseSite;
-                const localTime = formatParallelLocalTime(m.date);
-                const subHtml = `<span class="hs-sub-site" dir="auto">${escapeHtml(locSite)}</span>${localTime ? `<span class="hs-sub-sep" aria-hidden="true">·</span><span class="hs-sub-time" dir="ltr">${escapeHtml(localTime)}</span>` : ''}`;
-                const { isLive, text: cdText } = formatParallelCardTimer(m, nowMs);
+                const st = getParallelCardDisplayState(m, nowMs, lang);
                 const popCls = animatePop ? ' hs-card-pop' : '';
+                const alertCls = st.isT1Alert ? ' hs-t1-alert' : '';
                 return `
-                    <button type="button" class="hs-swap-card${popCls}" data-hs-id="${escapeHtml(String(m.id))}" title="${escapeHtml(pDict.swapTitle)}" aria-label="${escapeHtml(pDict.swapTitle + ': ' + title)}">
+                    <button type="button" class="hs-swap-card${popCls}${alertCls}" data-hs-id="${escapeHtml(String(m.id))}" title="${escapeHtml(pDict.swapTitle)}" aria-label="${escapeHtml(pDict.swapTitle + ': ' + title)}">
                         <img class="hs-thumb" src="${escapeHtml(thumbSrc)}" onerror="this.src='${escapeHtml(fallbackSrc)}'" alt="">
                         <div class="hs-info">
                             <div class="hs-eyebrow">${escapeHtml(pDict.parallelLabel)}</div>
                             <div class="hs-title">${escapeHtml(title)}</div>
-                            <div class="hs-sub">${subHtml}</div>
+                            <div class="${st.subClass}" data-sub-key="${escapeHtml(st.subKey)}">${st.subHtml}</div>
                         </div>
                         <div class="hs-right">
                             <div class="hs-status-col">
-                                <span class="hs-live-pill${isLive ? '' : ' hidden'}"><span class="hs-live-dot"></span><span class="hs-live-lbl">${escapeHtml(pDict.inFlight)}</span></span>
-                                <span class="hs-cd">${escapeHtml(cdText)}</span>
+                                <span class="hs-live-pill${st.isLive ? '' : ' hidden'}"><span class="hs-live-dot"></span><span class="hs-live-lbl">${escapeHtml(pDict.inFlight)}</span></span>
+                                <span class="hs-cd${st.isTPlus ? ' is-tplus' : ''}">${escapeHtml(st.timerText)}</span>
                             </div>
                             <span class="hs-swap-btn" aria-hidden="true"><i class="fa-solid fa-right-left"></i></span>
                         </div>
