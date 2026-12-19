@@ -4622,7 +4622,7 @@
             cursor: pointer;
             transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
             text-align: start;
-            max-width: 460px;
+            max-width: 500px;
             min-width: 0;
         }
         .hs-swap-card:hover {
@@ -4667,24 +4667,45 @@
             line-height: 1.2;
         }
         .hs-sub {
+            display: flex;
+            align-items: center;
+            gap: 5px;
             font-size: 10.5px;
             color: #a1a1aa;
             white-space: nowrap;
             overflow: hidden;
+            margin-top: 2px;
+        }
+        .hs-sub-site {
+            unicode-bidi: isolate;
+            overflow: hidden;
             text-overflow: ellipsis;
-            margin-top: 1px;
+            min-width: 0;
+        }
+        .hs-sub-sep {
+            opacity: 0.65;
+            flex-shrink: 0;
+        }
+        .hs-sub-time {
+            direction: ltr;
+            unicode-bidi: isolate;
+            font-variant-numeric: tabular-nums;
+            flex-shrink: 0;
         }
         .hs-right {
             display: flex;
-            align-items: center;
-            gap: 10px;
+            flex-direction: column;
+            align-items: flex-end;
+            justify-content: space-between;
+            align-self: stretch;
+            gap: 5px;
             flex-shrink: 0;
         }
         .hs-status-col {
-            display: flex;
-            flex-direction: column;
-            align-items: flex-end;
-            gap: 2px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 5px;
         }
         .hs-live-pill {
             display: inline-flex;
@@ -4710,8 +4731,9 @@
         }
         .hs-cd {
             font-family: 'Orbitron', monospace;
-            font-size: 11px;
+            font-size: 9.5px;
             font-weight: 700;
+            font-variant-numeric: tabular-nums;
             color: #e4e4e7;
             direction: ltr;
             unicode-bidi: isolate;
@@ -4719,8 +4741,9 @@
             white-space: nowrap;
         }
         .hs-swap-btn {
-            width: 28px;
-            height: 28px;
+            width: 26px;
+            height: 26px;
+            margin-bottom: -1px;
             border-radius: 999px;
             display: inline-flex;
             align-items: center;
@@ -4728,7 +4751,7 @@
             background: rgba(16, 185, 129, 0.18);
             border: 1px solid rgba(52, 211, 153, 0.45);
             color: #34d399;
-            font-size: 11px;
+            font-size: 10.5px;
             flex-shrink: 0;
             transition: transform 0.25s ease, background 0.2s ease;
         }
@@ -4821,8 +4844,9 @@
             .hs-thumb { width: 34px; height: 30px; border-radius: 7px; }
             .hs-title { font-size: 12px; }
             .hs-sub { font-size: 10px; }
-            .hs-cd { font-size: 10px; }
-            .hs-swap-btn { width: 26px; height: 26px; font-size: 10px; }
+            .hs-right { gap: 4px; }
+            .hs-cd { font-size: 9.5px; }
+            .hs-swap-btn { width: 24px; height: 24px; font-size: 10px; }
         }
 
         /* Cool aerospace HUD transition effect when swapping Hero launches */
@@ -27778,9 +27802,9 @@
             const h = Math.floor((totalSec % 86400) / 3600);
             const min = Math.floor((totalSec % 3600) / 60);
             const sec = totalSec % 60;
-            if (d > 0) return { isLive: false, text: `T-${d}d ${pad2(h)}h` };
-            if (h > 0) return { isLive: false, text: `T-${pad2(h)}:${pad2(min)}:${pad2(sec)}` };
-            return { isLive: false, text: `T-${pad2(min)}:${pad2(sec)}` };
+            if (d > 0) return { isLive: false, text: `${d}d ${pad2(h)}h ${pad2(min)}m ${pad2(sec)}s` };
+            if (h > 0) return { isLive: false, text: `${pad2(h)}h ${pad2(min)}m ${pad2(sec)}s` };
+            return { isLive: false, text: `${pad2(min)}m ${pad2(sec)}s` };
         }
 
         function formatParallelLocalTime(dateStr) {
@@ -27850,7 +27874,7 @@
                 const baseSite = typeof siteBaseOnly === 'function' ? siteBaseOnly(m.site) : m.site;
                 const locSite = typeof localizeSiteStr === 'function' ? localizeSiteStr(baseSite, lang) : baseSite;
                 const localTime = formatParallelLocalTime(m.date);
-                const subText = localTime ? `${locSite} · ${localTime}` : locSite;
+                const subHtml = `<span class="hs-sub-site" dir="auto">${escapeHtml(locSite)}</span>${localTime ? `<span class="hs-sub-sep" aria-hidden="true">·</span><span class="hs-sub-time" dir="ltr">${escapeHtml(localTime)}</span>` : ''}`;
                 const { isLive, text: cdText } = formatParallelCardTimer(m, nowMs);
                 const popCls = animatePop ? ' hs-card-pop' : '';
                 return `
@@ -27859,7 +27883,7 @@
                         <div class="hs-info">
                             <div class="hs-eyebrow">${escapeHtml(pDict.parallelLabel)}</div>
                             <div class="hs-title">${escapeHtml(title)}</div>
-                            <div class="hs-sub">${escapeHtml(subText)}</div>
+                            <div class="hs-sub">${subHtml}</div>
                         </div>
                         <div class="hs-right">
                             <div class="hs-status-col">
