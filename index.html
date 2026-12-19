@@ -27842,7 +27842,7 @@
 
         function formatParallelCardTimer(m, nowMs) {
             const tMs = new Date(m.date).getTime();
-            if (isNaN(tMs)) return { isLive: false, text: 'TBD' };
+            if (isNaN(tMs)) return { isLive: false, text: 'TBD', html: 'TBD' };
             const diff = tMs - nowMs;
             const pad2 = n => String(Math.floor(n)).padStart(2, '0');
             if (diff <= 0) {
@@ -27850,17 +27850,18 @@
                 const h = Math.floor(elapsedSec / 3600);
                 const min = Math.floor((elapsedSec % 3600) / 60);
                 const sec = elapsedSec % 60;
-                const text = h > 0 ? `T+${pad2(h)}:${pad2(min)}:${pad2(sec)}` : `T+${pad2(min)}:${pad2(sec)}`;
-                return { isLive: true, text };
+                const prefix = `T+${pad2(h)}:${pad2(min)}:`;
+                return { isLive: true, text: `${prefix}${pad2(sec)}`, html: `${prefix}<span class="cd-digit">${pad2(sec)}</span>` };
             }
             const totalSec = Math.floor(diff / 1000);
             const d = Math.floor(totalSec / 86400);
             const h = Math.floor((totalSec % 86400) / 3600);
             const min = Math.floor((totalSec % 3600) / 60);
             const sec = totalSec % 60;
-            if (d > 0) return { isLive: false, text: `${d}d ${pad2(h)}h ${pad2(min)}m ${pad2(sec)}s` };
-            if (h > 0) return { isLive: false, text: `${pad2(h)}h ${pad2(min)}m ${pad2(sec)}s` };
-            return { isLive: false, text: `${pad2(min)}m ${pad2(sec)}s` };
+            const secSpan = `<span class="cd-digit">${pad2(sec)}</span>s`;
+            if (d > 0) return { isLive: false, text: `${d}d ${pad2(h)}h ${pad2(min)}m ${pad2(sec)}s`, html: `${d}d ${pad2(h)}h ${pad2(min)}m ${secSpan}` };
+            if (h > 0) return { isLive: false, text: `${pad2(h)}h ${pad2(min)}m ${pad2(sec)}s`, html: `${pad2(h)}h ${pad2(min)}m ${secSpan}` };
+            return { isLive: false, text: `${pad2(min)}m ${pad2(sec)}s`, html: `${pad2(min)}m ${secSpan}` };
         }
 
         function formatParallelLocalTime(dateStr) {
@@ -27935,12 +27936,15 @@
             const isHoldLike = String(m.status || '').includes('Hold') || String(m.status || '').includes('Delayed');
             if (isHoldLike) {
                 const holdText = dict.holdDelayed || LAUNCH_LABEL_I18N.en.holdDelayed;
-                const cd = isNaN(tMs) || tMs <= nowMs ? holdText : formatParallelCardTimer(m, nowMs).text;
+                const cdObj = isNaN(tMs) || tMs <= nowMs
+                    ? { text: holdText, html: escapeHtml(holdText) }
+                    : formatParallelCardTimer(m, nowMs);
                 return {
                     isLive: false,
                     isTPlus: false,
                     subClass: 'hs-sub hs-sub-hold',
-                    timerText: cd,
+                    timerText: cdObj.text,
+                    timerHtml: cdObj.html,
                     subKey: 'hold:' + holdText,
                     subHtml: `<span class="hs-sub-site" dir="auto">${escapeHtml(holdText)}</span>`
                 };
@@ -27952,6 +27956,7 @@
                     isTPlus: false,
                     subClass: 'hs-sub',
                     timerText: 'TBD',
+                    timerHtml: 'TBD',
                     subKey: 'pre:' + locSite + '|' + localTime,
                     subHtml: preSubHtml
                 };
@@ -27959,12 +27964,14 @@
 
             const diff = tMs - nowMs;
             if (diff > 0) {
+                const cdObj = formatParallelCardTimer(m, nowMs);
                 return {
                     isLive: false,
                     isTPlus: false,
                     isT1Alert: diff <= 60 * 1000,
                     subClass: 'hs-sub',
-                    timerText: formatParallelCardTimer(m, nowMs).text,
+                    timerText: cdObj.text,
+                    timerHtml: cdObj.html,
                     subKey: 'pre:' + locSite + '|' + localTime,
                     subHtml: preSubHtml
                 };
@@ -27982,15 +27989,14 @@
                     isTPlus: false,
                     subClass: 'hs-sub',
                     timerText: '...',
+                    timerHtml: '...',
                     subKey: 'chk:' + checking,
                     subHtml: `<span class="hs-sub-site" dir="auto">${escapeHtml(checking)}</span>`
                 };
             }
 
             const elapsedSec = Math.max(0, Math.floor(-diff / 1000));
-            const tPlusText = typeof formatTPlusClock === 'function'
-                ? formatTPlusClock(elapsedSec)
-                : formatParallelCardTimer(m, nowMs).text;
+            const tPlusObj = formatParallelCardTimer(m, nowMs);
             const milestone = getParallelMissionMilestone(m, elapsedSec, lang);
             let stageText = '';
             let explainText = '';
@@ -28010,7 +28016,8 @@
                 isLive: true,
                 isTPlus: true,
                 subClass: 'hs-sub hs-sub-live',
-                timerText: tPlusText,
+                timerText: tPlusObj.text,
+                timerHtml: tPlusObj.html,
                 subKey: 'live:' + stageText + '|' + explainText,
                 subHtml: liveSubHtml
             };
@@ -28030,7 +28037,10 @@
                 btn.classList.toggle('hs-t1-alert', !!st.isT1Alert);
                 const cdEl = btn.querySelector('.hs-cd');
                 if (cdEl) {
-                    if (cdEl.textContent !== st.timerText) cdEl.textContent = st.timerText;
+                    if (cdEl.dataset.cdKey !== st.timerText) {
+                        cdEl.dataset.cdKey = st.timerText;
+                        cdEl.innerHTML = st.timerHtml || escapeHtml(st.timerText);
+                    }
                     cdEl.classList.toggle('is-tplus', st.isTPlus);
                 }
                 const livePill = btn.querySelector('.hs-live-pill');
@@ -28110,7 +28120,7 @@
                         <div class="hs-right">
                             <div class="hs-status-col">
                                 <span class="hs-live-pill${st.isLive ? '' : ' hidden'}"><span class="hs-live-dot"></span><span class="hs-live-lbl">${escapeHtml(pDict.inFlight)}</span></span>
-                                <span class="hs-cd${st.isTPlus ? ' is-tplus' : ''}">${escapeHtml(st.timerText)}</span>
+                                <span class="hs-cd${st.isTPlus ? ' is-tplus' : ''}" data-cd-key="${escapeHtml(st.timerText)}">${st.timerHtml || escapeHtml(st.timerText)}</span>
                             </div>
                             <span class="hs-swap-btn" aria-hidden="true"><i class="fa-solid fa-right-left"></i></span>
                         </div>
