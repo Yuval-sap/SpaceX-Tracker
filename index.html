@@ -9203,7 +9203,8 @@
             let orbitAltKm = null;
             try {
                 const text = (Array.isArray(mission.paragraphs) ? mission.paragraphs : []).map(p => (p && p.content) || '').join(' ').replace(/<[^>]+>/g, ' ');
-                const m = /altitude of (?:approximately |about |around |roughly |nearly )?~?\s*([\d,.]+)\s*(km|kilometers|kilometres|miles|mi)\b/i.exec(text);
+                const m = /altitude (?:of )?(?:approximately |about |around |roughly |nearly )?~?\s*([\d,.]+)\s*(km|kilometers|kilometres|miles|mi)\b/i.exec(text)
+                    || /\b([\d,.]+)\s*-?\s*(km|kilometers|kilometres|miles|mi)\s+above\s+earth\b/i.exec(text);
                 if (m) { const v = parseFloat(m[1].replace(/,/g, '')); if (isFinite(v)) orbitAltKm = /^k/i.test(m[2]) ? v : v * 1.609344; }
             } catch (e) { }
             return { title: mission.title || '', slug: slug || '', postLaunchTimeline, orbitAltKm };
@@ -13330,8 +13331,8 @@
             const out = { altKm: null, incDeg: null };
             const s = String(text || '').replace(/<[^>]+>/g, ' ');
             if (!s) return out;
-            const mAlt = /altitude of (?:approximately |about |around |roughly |nearly )?~?\s*([\d,.]+)\s*(km|kilometers|kilometres|miles|mi)\b/i.exec(s)
-                || /\b([\d,.]+)\s*-?\s*(km|kilometers|kilometres|miles|mi)\s*(?:altitude|high|circular|sun[- ]synchronous|polar|inclined|low earth|leo|sso|orbit)\b/i.exec(s);
+            const mAlt = /altitude (?:of )?(?:approximately |about |around |roughly |nearly )?~?\s*([\d,.]+)\s*(km|kilometers|kilometres|miles|mi)\b/i.exec(s)
+                || /\b([\d,.]+)\s*-?\s*(km|kilometers|kilometres|miles|mi)\s*(?:altitude|above\s+earth|high|circular|sun[- ]synchronous|polar|inclined|low earth|leo|sso|orbit)\b/i.exec(s);
             if (mAlt) {
                 const v = parseFloat(mAlt[1].replace(/,/g, ''));
                 const km = /^k/i.test(mAlt[2]) ? v : v * 1.609344;
