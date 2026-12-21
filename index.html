@@ -25220,11 +25220,25 @@
             let vLower = vehicleName.toLowerCase();
             let nLower = nameLower;
 
+            const spacecraftName = String(
+                launch.rocket?.spacecraft_stage?.spacecraft?.configuration?.name ||
+                launch.rocket?.spacecraft_stage?.spacecraft?.name || ''
+            ).toLowerCase();
+            const isDragonMission = vLower.includes('dragon') || nLower.includes('dragon') ||
+                nLower.includes('crew') || nLower.includes('polaris') ||
+                nLower.includes('axiom') || /\bax-\d/i.test(nLower) ||
+                nLower.includes('fram2') || nLower.includes('inspiration4') ||
+                spacecraftName.includes('dragon') ||
+                (!nLower.includes('cygnus') && !descLower.includes('cygnus') && (
+                    /\b(crew dragon|cargo dragon|spacex dragon|dragon 2|dragon spacecraft|dragon capsule|dragon flight|dragon resupply)\b/i.test(descLower) ||
+                    (String(launch.mission?.type || '').toLowerCase() === 'human exploration' && !vLower.includes('starship'))
+                ));
+
             if (vLower.includes('starship') || nLower.includes('starship flight') || nLower.includes('ift-')) {
                 category = 'starship';
             } else if (vLower.includes('heavy') || nLower.includes('falcon heavy')) {
                 category = 'falcon_heavy';
-            } else if (vLower.includes('dragon') || nLower.includes('dragon') || nLower.includes('crew') || nLower.includes('polaris')) {
+            } else if (isDragonMission) {
                 category = 'dragon';
             } else if (nLower.includes('starlink') || nLower.includes('starshield') || nLower.includes('starfall')) {
                 category = 'starlink';
