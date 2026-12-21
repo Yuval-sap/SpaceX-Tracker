@@ -372,13 +372,25 @@ async function ytLive(url, env, ctx) {
 // ------------------------------------------------------------------ upcoming launches (Launch Library)
 const LL_UPCOMING_URL = 'https://ll.thespacedevs.com/2.2.0/launch/upcoming/?lsp__id=121&limit=15&mode=detailed';
 const LAUNCHES_FRESH_SECONDS = 240;        // at most 15 requests an hour to Launch Library from one Cloudflare location
+const LAUNCHES_LIVE_FRESH_SECONDS = 45;    // tight 45s cache only during the [-10m, +10m] live launch window
+const LAUNCHES_LIVE_WINDOW_MS = 10 * 60 * 1000;
 const LAUNCHES_RETRY_SECONDS = 60;         // after a failed request, the last good copy for a minute before asking again
 const LAUNCHES_KEEP_SECONDS = 2 * 86400;   // the last good copy, for when Launch Library doesn't answer
 const SITE_SNAPSHOT_URL = 'https://spacexfantracker.com/launches-snapshot.json';
 // a visitor's copy (POST /launches), as {at, text} - KV, so every Cloudflare location sees it (the cache is per location)
 const RELAY_KEY = 'll-upcoming-relay';
-const RELAY_MIN_GAP_MS = 3 * 60 * 1000;     // at most one stored every 3 minutes (KV allows ~1000 writes a day)
+const RELAY_MIN_GAP_MS = 3 * 60 * 1000;     // at most one stored every 3 minutes normally (KV allows ~1000 writes a day)
+const RELAY_LIVE_MIN_GAP_MS = 45 * 1000;    // tighter 45s relay gap during the [-10m, +10m] live launch window
 const RELAY_MAX_BYTES = 3 * 1024 * 1024;
+function isNearLaunchResults(results, now = Date.now()) {
+  return Array.isArray(results) && results.some(l => {
+    const t = Date.parse(l && l.net);
+    return !isNaN(t) && Math.abs(t - now) <= LAUNCHES_LIVE_WINDOW_MS;
+  });
+}
+function isNearLaunchText(text, now = Date.now()) {
+  try { return isNearLaunchResults(JSON.parse(text).results, now); } catch (e) { return false; }
+}
 async function readRelay(env) {
   try {
     const r = env.NEWS_KV ? await env.NEWS_KV.get(RELAY_KEY, 'json') : null;
@@ -428,12 +440,15 @@ async function launches(env, ctx) {
   // a visitor's copy from the last few minutes: served as it is - Launch Library isn't asked for what was just fetched
   const relay = await readRelay(env);
   const relayAge = relay ? Date.now() - Date.parse(relay.at) : Infinity;
+  const relayNear = relay ? isNearLaunchText(relay.text) : false;
+  const relayTtlSec = relayNear ? LAUNCHES_LIVE_FRESH_SECONDS : LAUNCHES_RETRY_SECONDS;
+  const relayFreshMs = (relayNear ? LAUNCHES_LIVE_FRESH_SECONDS : LAUNCHES_FRESH_SECONDS) * 1000;
   const serveRelay = () => {
     const make = (maxAge) => new Response(relay.text, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${maxAge}`, 'X-Fetched-At': relay.at, 'X-Source': 'visitor' } });
-    ctx.waitUntil(cache.put(freshKey, make(LAUNCHES_RETRY_SECONDS)));
-    return withCors(make(LAUNCHES_RETRY_SECONDS));
+    ctx.waitUntil(cache.put(freshKey, make(relayTtlSec)));
+    return withCors(make(relayTtlSec));
   };
-  if (relayAge >= 0 && relayAge < LAUNCHES_FRESH_SECONDS * 1000) return serveRelay();
+  if (relayAge >= 0 && relayAge < relayFreshMs) return serveRelay();
   let text = null, why = '';
   try {
     const r = await fetch(LL_UPCOMING_URL, { headers: { 'User-Agent': 'spacexfantracker launches cache' } });
@@ -446,9 +461,10 @@ async function launches(env, ctx) {
   } catch (e) { why = String(e && e.message || e); }
   if (text) {
     const at = new Date().toISOString();
+    const freshSec = isNearLaunchText(text) ? LAUNCHES_LIVE_FRESH_SECONDS : LAUNCHES_FRESH_SECONDS;
     const make = (maxAge) => new Response(text, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${maxAge}`, 'X-Fetched-At': at } });
-    ctx.waitUntil(Promise.all([cache.put(freshKey, make(LAUNCHES_FRESH_SECONDS)), cache.put(lastKey, make(LAUNCHES_KEEP_SECONDS))]));
-    return withCors(make(LAUNCHES_FRESH_SECONDS));
+    ctx.waitUntil(Promise.all([cache.put(freshKey, make(freshSec)), cache.put(lastKey, make(LAUNCHES_KEEP_SECONDS))]));
+    return withCors(make(freshSec));
   }
   // Launch Library didn't answer (its limit, or down): the newest copy there is, and not asked again for a minute -
   // this location's own last good one, a visitor's, or the site's own snapshot
@@ -508,7 +524,8 @@ async function launchesRelay(request, env) {
   const postedAt = contentAt(results);
   if (isNaN(postedAt) || postedAt > now + 5 * 60 * 1000) return json({ error: 'no last_updated' }, 422);
   const prev = await readRelay(env);
-  if (prev && now - Date.parse(prev.at) < RELAY_MIN_GAP_MS) return new Response(null, { status: 204, headers: CORS });
+  const minRelayGapMs = isNearLaunchResults(results, now) ? RELAY_LIVE_MIN_GAP_MS : RELAY_MIN_GAP_MS;
+  if (prev && now - Date.parse(prev.at) < minRelayGapMs) return new Response(null, { status: 204, headers: CORS });
   // the launches it lists: mostly ones a kept copy has too (new ones join a few at a time)
   let known = null, keptText = prev ? prev.text : null;
   try {
@@ -529,6 +546,8 @@ async function launchesRelay(request, env) {
     if (same < Math.min(3, results.length) || same < results.length / 2) return json({ error: 'not the same launches' }, 422);
   }
   await env.NEWS_KV.put(RELAY_KEY, JSON.stringify({ at: new Date(at).toISOString(), text: JSON.stringify(data) }), { expirationTtl: 2 * 86400 });
+  // Drop this PoP's stale freshKey cache so the next visitor immediately receives the relayed T-0 update
+  try { await caches.default.delete(new Request('https://cache.internal/ll-upcoming-v1')); } catch (e) { }
   return new Response(null, { status: 204, headers: CORS });
 }
 function withCors(res) {

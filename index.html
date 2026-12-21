@@ -24317,10 +24317,29 @@
                         const wr = await fetchWithTimeout('https://spacex-weather.yuvisapir24.workers.dev/launches', { timeout: 8000 });
                         if (wr.ok) {
                             workerAt = Date.parse(wr.headers.get('X-Fetched-At') || '');
-                            const age = Date.now() - workerAt;
+                            const nowMs = Date.now();
+                            const age = nowMs - workerAt;
                             const data = await wr.json();
                             if (data.results && data.results.length > 0) {
-                                if (age >= -60000 && age <= 10 * 60 * 1000) {
+                                // Outside the critical launch window ([-15m, +15m]), trust the Worker's shared copy up to 10 min.
+                                // Inside the critical launch window, short 2-5 min slips and exact actual T-0 updates happen in
+                                // seconds: require <= 45s freshness. Also NEVER trust a Worker copy whose launch T-0 already
+                                // passed (within the last 90 min) while status is still stuck on pre-flight "Go for Launch" / "TBC"
+                                // — fall through to live Launch Library and relay the fresh answer back to the Worker.
+                                const CRITICAL_LAUNCH_WINDOW_MS = 15 * 60 * 1000;
+                                const isNearLaunchList = (arr) => Array.isArray(arr) && arr.some(l => {
+                                    const t = Date.parse(l && (l.net || l.date));
+                                    return !isNaN(t) && Math.abs(t - nowMs) <= CRITICAL_LAUNCH_WINDOW_MS;
+                                });
+                                const inCriticalWindow = isNearLaunchList(data.results) || isNearLaunchList(dbMissions);
+                                const workerStuckPreFlight = data.results.some(l => {
+                                    const t = Date.parse(l && l.net);
+                                    const st = String((l && l.status && (l.status.name || l.status.abbrev)) || '').toLowerCase();
+                                    return !isNaN(t) && nowMs >= t && (nowMs - t) <= 90 * 60 * 1000 &&
+                                        (st === 'go' || st === 'tbc' || st.includes('go for launch') || st.includes('to be confirmed'));
+                                });
+                                const maxWorkerAgeMs = inCriticalWindow ? 45 * 1000 : 10 * 60 * 1000;
+                                if (age >= -60000 && age <= maxWorkerAgeMs && !workerStuckPreFlight) {
                                     upcomingSource = 'worker';
                                     return (freshUpcoming = data.results);
                                 }
@@ -24582,38 +24601,42 @@
         // LL2 tier's 15 requests/hour cap even in the busiest tier (4 min = 15/hour exactly),
         // unlike an earlier version of this schedule that dropped to a 60-second window right
         // around T-0 and blew well past the hourly budget.
-        // How long until the next Launch Library refresh, by how close the next launch (dbMissions[0]) is
+        // How long until the next Launch Library refresh, by how close the next launch (or parallel hero launch) is
         function refreshIntervalMsForNextLaunch() {
             let intervalMs = 10 * 60 * 1000; // default: no imminent launch, or none at all
+            const nowMs = Date.now();
+            const candidates = [];
+            if (typeof heroParallelMissions !== 'undefined' && heroParallelMissions.length > 0) {
+                heroParallelMissions.forEach(m => { if (m && m.date) candidates.push(m); });
+            }
+            if (dbMissions.length > 0 && dbMissions[0] && dbMissions[0].date) {
+                candidates.push(dbMissions[0]);
+            }
 
-            if (dbMissions.length > 0) {
-                const next = dbMissions[0];
-                // Positive = time remaining until launch; negative = time elapsed since launch.
-                // All five tiers below are bounded on both sides using this same diffMs value
-                // (not a mix of diffMs and diffHours like an earlier version of this function
-                // had) so there's no ambiguity about which tier a given moment falls into.
-                const diffMs = new Date(next.date).getTime() - Date.now();
+            if (candidates.length > 0) {
+                // Pick the mission closest to T-0 right now (handles overlapping launches too)
+                let bestDiffMs = Infinity;
+                candidates.forEach(m => {
+                    const d = new Date(m.date).getTime() - nowMs;
+                    if (!isNaN(d) && Math.abs(d) < Math.abs(bestDiffMs)) bestDiffMs = d;
+                });
+                const diffMs = bestDiffMs;
 
-                // Launch Library's free tier allows 15 requests an hour. The old tiers (every minute T-2 to T+4,
-                // every 5 min to T+30) came to 17 in the hour around liftoff from a single open tab, so the
-                // requests from about T+5 on were rate-limited - exactly when the API turns the flight's status
-                // into "Launch Successful" - and the page fell back to the backup server's stale copy. These
-                // come to at most 13 in any hour, leaving room for the requests a page load makes.
-                if (diffMs <= 1 * 60 * 1000 && diffMs >= -1 * 60 * 1000) {
-                    // T-1min through T+1min - the busiest window, closest to and just after liftoff.
-                    intervalMs = 1 * 60 * 1000;
-                } else if (diffMs < -1 * 60 * 1000 && diffMs >= -30 * 60 * 1000) {
-                    // T+1min through T+30min - cooldown tier before returning to the default cadence.
-                    intervalMs = 6 * 60 * 1000;
-                } else if (diffMs > 1 * 60 * 1000 && diffMs <= 60 * 60 * 1000) {
-                    // T-1h through T-1min.
-                    intervalMs = 6 * 60 * 1000;
-                } else if (diffMs > 60 * 60 * 1000 && diffMs <= 6 * 60 * 60 * 1000) {
-                    // T-6h through T-1h.
-                    intervalMs = 8 * 60 * 1000;
+                // Launch Library's free tier allows 15 requests/hour per client.
+                // Tight 90s cadence across T-5min..T+6min (~7-8 reqs) catches last-minute holds/slips AND
+                // exact post-liftoff T-0 updates within ~1 min, while 10min cadence across the rest of the
+                // launch hour (~5 reqs, served by the Worker outside T±10m) keeps the busiest 60-minute
+                // window at <= 13 total polls (and <= 9 direct LL2 calls), leaving plenty of headroom.
+                if (diffMs <= 5 * 60 * 1000 && diffMs >= -6 * 60 * 1000) {
+                    // T-5min through T+6min - catches short holds/slips and exact liftoff T-0 corrections.
+                    intervalMs = 90 * 1000;
                 } else {
-                    // More than 6h out, or more than 30min past launch: back to the default cadence.
+                    // Outside the critical liftoff window: every 10 minutes (served by shared Worker cache),
+                    // capped so we never sleep right past the start of the T-5min live window.
                     intervalMs = 10 * 60 * 1000;
+                    if (diffMs > 5 * 60 * 1000 && diffMs - intervalMs < 5 * 60 * 1000) {
+                        intervalMs = Math.max(60 * 1000, diffMs - 5 * 60 * 1000);
+                    }
                 }
             }
             return intervalMs;
@@ -27786,7 +27809,11 @@
                 const sinceLaunchMs = now - new Date(lastHeroInProgressMission.date).getTime();
                 const graceMs = missionInFlightWindowMs(lastHeroInProgressMission);
                 const latestCopy = rawPastMissions.find(x => x && x.id === lastHeroInProgressMission.id);
-                if (sinceLaunchMs >= 0 && sinceLaunchMs <= graceMs && !apiReportedOutcome(latestCopy)) {
+                // If dbMissions already has a fresh upcoming copy of this same mission (e.g., its T-0
+                // slipped forward by a few minutes or entered Hold after our local clock passed the old T-0),
+                // never resurrect the stale pre-slip copy from lastHeroInProgressMission!
+                const freshUpcomingCopy = dbMissions.find(x => x && String(x.id) === String(lastHeroInProgressMission.id));
+                if (!freshUpcomingCopy && sinceLaunchMs >= 0 && sinceLaunchMs <= graceMs && !apiReportedOutcome(latestCopy)) {
                     pushUnique(Object.assign({}, lastHeroInProgressMission, { status: 'In Progress' }));
                 }
             }
@@ -34018,7 +34045,18 @@ setTimeout(() => {
             if (parsedCachedLaunches && cachedTimestamp > 0) {
                 awaitingFirstLiveCheck = true;   // as below, until it is clear the saved data is recent
                 processLaunchData(keepNewestLaunchCopies(parsedCachedLaunches));
-                reloadGraceMs = Math.max(RELOAD_CACHE_GRACE_MS, refreshIntervalMsForNextLaunch());
+                const nowMsInit = Date.now();
+                const cacheNearOrStuck = Array.isArray(parsedCachedLaunches) && parsedCachedLaunches.some(l => {
+                    const t = Date.parse(l && l.net);
+                    if (isNaN(t)) return false;
+                    if (Math.abs(t - nowMsInit) <= 15 * 60 * 1000) return true;
+                    const st = String((l && l.status && (l.status.name || l.status.abbrev)) || '').toLowerCase();
+                    return nowMsInit >= t && (nowMsInit - t) <= 90 * 60 * 1000 &&
+                        (st === 'go' || st === 'tbc' || st.includes('go for launch') || st.includes('to be confirmed'));
+                });
+                reloadGraceMs = cacheNearOrStuck
+                    ? 30 * 1000
+                    : Math.max(RELOAD_CACHE_GRACE_MS, refreshIntervalMsForNextLaunch());
             }
             const savedDataAgeMs = Date.now() - cachedTimestamp;
             if (parsedCachedLaunches && cachedTimestamp > 0 && savedDataAgeMs >= 0 && savedDataAgeMs < reloadGraceMs) {
