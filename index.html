@@ -14276,6 +14276,32 @@
             "milestone-full-reusability.jpg" // Flight 16: both Super Heavy V3 booster and Starship caught by the tower arms — full two-stage reusability
         ];
 
+        const MILESTONE_VIDEOS = {
+            16: "gallery/starship/27.mp4"
+        };
+
+        const MILESTONE_MEDIA_I18N = {
+            en: { photo: "Photo", video: "Video" },
+            he: { photo: "תמונה", video: "סרטון" },
+            iw: { photo: "תמונה", video: "סרטון" },
+            es: { photo: "Foto", video: "Video" },
+            fr: { photo: "Photo", video: "Vidéo" },
+            de: { photo: "Foto", video: "Video" },
+            ru: { photo: "Фото", video: "Видео" },
+            zh: { photo: "照片", video: "视频" },
+            it: { photo: "Foto", video: "Video" },
+            cs: { photo: "Foto", video: "Video" },
+            sv: { photo: "Foto", video: "Video" },
+            nl: { photo: "Foto", video: "Video" },
+            da: { photo: "Foto", video: "Video" },
+            pt: { photo: "Foto", video: "Vídeo" },
+            pl: { photo: "Zdjęcie", video: "Wideo" },
+            hi: { photo: "फ़ोटो", video: "वीडियो" },
+            ar: { photo: "صورة", video: "فيديو" },
+            tr: { photo: "Fotoğraf", video: "Video" }
+        };
+        let activeMilestoneIdx = -1;
+
         // Starlink satellite-generation size comparison (V1.5 / V2 Mini / V3) - its own file next to index.html (it was
         // inlined here as a 332 KB data URI, which every visitor downloaded with the page even if they never opened it)
         const STARLINK_GEN_COMPARISON_IMAGE = "starlink-generations.jpg";
@@ -14373,23 +14399,90 @@
         }
 
 
+        function setMilestoneMediaMode(mode, autoPlay) {
+            const stage = document.getElementById('milestone-image-stage');
+            const img = document.getElementById('milestone-image-photo');
+            const video = document.getElementById('milestone-image-video');
+            const spinner = document.getElementById('milestone-image-spinner');
+            const photoBtn = document.getElementById('milestone-tab-photo');
+            const videoBtn = document.getElementById('milestone-tab-video');
+            const videoUrl = MILESTONE_VIDEOS[activeMilestoneIdx] || '';
+            const useVideo = mode === 'video' && !!videoUrl && !!video;
+
+            const activeCls = ['bg-emerald-500/20', 'text-emerald-300', 'border-emerald-500/50'];
+            const idleCls = ['text-zinc-400', 'hover:text-white', 'border-transparent'];
+            if (photoBtn && videoBtn) {
+                photoBtn.classList.remove(...activeCls, ...idleCls);
+                videoBtn.classList.remove(...activeCls, ...idleCls);
+                photoBtn.classList.add(...(useVideo ? idleCls : activeCls));
+                videoBtn.classList.add(...(useVideo ? activeCls : idleCls));
+                photoBtn.setAttribute('aria-pressed', String(!useVideo));
+                videoBtn.setAttribute('aria-pressed', String(useVideo));
+            }
+
+            if (stage) {
+                stage.classList.toggle('aspect-[3/2]', !useVideo);
+                stage.classList.toggle('aspect-video', useVideo);
+            }
+
+            if (useVideo) {
+                if (img) img.classList.add('hidden');
+                if (spinner) spinner.classList.add('hidden');
+                if (video.getAttribute('src') !== videoUrl) {
+                    video.src = videoUrl;
+                }
+                video.classList.remove('hidden');
+                if (autoPlay) video.play().catch(() => { });
+            } else {
+                if (video) {
+                    video.pause();
+                    video.classList.add('hidden');
+                }
+                if (img) {
+                    if (img.complete && img.naturalWidth > 0 && img.getAttribute('src') === (MILESTONE_IMAGES[activeMilestoneIdx] || '')) {
+                        img.classList.remove('hidden');
+                        if (spinner) spinner.classList.add('hidden');
+                    }
+                }
+            }
+        }
+
         function openMilestoneImage(idx) {
             const modal = document.getElementById('milestone-image-modal');
             const img = document.getElementById('milestone-image-photo');
+            const video = document.getElementById('milestone-image-video');
             const spinner = document.getElementById('milestone-image-spinner');
             const yearEl = document.getElementById('milestone-image-year');
             const titleEl = document.getElementById('milestone-image-title');
+            const tabsEl = document.getElementById('milestone-media-tabs');
+            const photoLbl = document.getElementById('milestone-tab-photo-label');
+            const videoLbl = document.getElementById('milestone-tab-video-label');
             if (!modal || !img) return;
+
+            activeMilestoneIdx = idx;
 
             const currentLang = (document.documentElement.lang || 'en').toLowerCase();
             const key = currentLang.split('-')[0];
             const dict = MILESTONES_I18N[key] || MILESTONES_I18N.en;
+            const mediaDict = MILESTONE_MEDIA_I18N[key] || MILESTONE_MEDIA_I18N.en;
             const starshipTerm = STARSHIP_I18N[key] || STARSHIP_I18N.en;
             const item = dict.items[idx];
             if (item) {
                 if (yearEl) yearEl.textContent = item.y.replace(/\{\{STARSHIP\}\}/g, starshipTerm).toUpperCase();
                 if (titleEl) titleEl.textContent = item.t.replace(/\{\{STARSHIP\}\}/g, starshipTerm);
                 img.alt = item.t.replace(/\{\{STARSHIP\}\}/g, starshipTerm);
+            }
+            if (photoLbl) photoLbl.textContent = mediaDict.photo;
+            if (videoLbl) videoLbl.textContent = mediaDict.video;
+
+            const hasVideo = !!MILESTONE_VIDEOS[idx];
+            if (tabsEl) {
+                tabsEl.classList.toggle('hidden', !hasVideo);
+                tabsEl.classList.toggle('inline-flex', hasVideo);
+            }
+            if (video) {
+                video.pause();
+                video.classList.add('hidden');
             }
 
             img.classList.add('hidden');
@@ -14399,13 +14492,18 @@
                 spinner.classList.remove('hidden');
             }
             img.onload = () => {
-                img.classList.remove('hidden');
-                if (spinner) spinner.classList.add('hidden');
+                if (activeMilestoneIdx !== idx) return;
+                const videoVisible = video && !video.classList.contains('hidden');
+                if (!videoVisible) {
+                    img.classList.remove('hidden');
+                    if (spinner) spinner.classList.add('hidden');
+                }
             };
             img.onerror = () => {
                 if (spinner) spinner.className = 'fa-solid fa-image-slash text-zinc-700 text-2xl';
             };
             img.src = MILESTONE_IMAGES[idx] || '';
+            setMilestoneMediaMode('photo', false);
 
             modal.classList.remove('hidden');
             modal.classList.add('flex');
@@ -14415,6 +14513,8 @@
         function closeMilestoneImageModal() {
             const modal = document.getElementById('milestone-image-modal');
             if (!modal) return;
+            const video = document.getElementById('milestone-image-video');
+            if (video) video.pause();
             modal.classList.add('hidden');
             modal.classList.remove('flex');
             unlockBodyScroll();
@@ -17147,14 +17247,29 @@
                 <i class="fa-solid fa-xmark"></i>
             </button>
             <div class="bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
-                <div class="w-full aspect-[3/2] bg-zinc-900 flex items-center justify-center overflow-hidden">
+                <div id="milestone-image-stage" class="w-full aspect-[3/2] bg-black flex items-center justify-center overflow-hidden">
                     <i id="milestone-image-spinner" class="fa-solid fa-spinner fa-spin text-zinc-600 text-2xl"></i>
                     <img id="milestone-image-photo" src="" alt="" class="hidden w-full h-full object-cover">
+                    <video id="milestone-image-video" class="hidden w-full h-full object-contain" controls playsinline preload="metadata"></video>
                 </div>
-                <div class="p-4 sm:p-5">
-                    <div id="milestone-image-year" class="text-[10px] font-bold text-emerald-400 tracking-wider mb-1">
+                <div class="p-4 sm:p-5 flex items-center justify-between gap-3 flex-wrap">
+                    <div class="min-w-0">
+                        <div id="milestone-image-year" class="text-[10px] font-bold text-emerald-400 tracking-wider mb-1">
+                        </div>
+                        <div id="milestone-image-title" class="font-semibold text-white text-base sm:text-lg"></div>
                     </div>
-                    <div id="milestone-image-title" class="font-semibold text-white text-base sm:text-lg"></div>
+                    <div id="milestone-media-tabs" class="hidden items-center gap-1 p-1 rounded-full bg-zinc-900 border border-zinc-800 shrink-0 notranslate" translate="no">
+                        <button type="button" id="milestone-tab-photo" onclick="setMilestoneMediaMode('photo', false)"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer">
+                            <i class="fa-regular fa-image text-[11px]"></i>
+                            <span id="milestone-tab-photo-label">Photo</span>
+                        </button>
+                        <button type="button" id="milestone-tab-video" onclick="setMilestoneMediaMode('video', true)"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer">
+                            <i class="fa-solid fa-play text-[10px]"></i>
+                            <span id="milestone-tab-video-label">Video</span>
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -32563,7 +32678,8 @@ setTimeout(() => {
                 'starship-flight-14-orbit.webp',   // Flight 14 in orbit
                 'gallery/starship/16.jpg', 'gallery/starship/17.jpg',
                 'gallery/starship/18.jpg', 'gallery/starship/19.jpg', 'gallery/starship/20.jpg',
-                'gallery/starship/21.jpg', 'gallery/starship/22.jpg', 'gallery/starship/23.jpg', 'gallery/starship/24.jpg', 'gallery/starship/25.jpg', 'gallery/starship/26.jpg'
+                'gallery/starship/21.jpg', 'gallery/starship/22.jpg', 'gallery/starship/23.jpg', 'gallery/starship/24.jpg', 'gallery/starship/25.jpg', 'gallery/starship/26.jpg',
+                'gallery/starship/27.mp4'
             ],
             dragon: [
                 'gallery/dragon/1.webp', 'gallery/dragon/2.webp', 'gallery/dragon/3.jpg', 'gallery/dragon/4.jpg',
