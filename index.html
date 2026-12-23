@@ -23909,7 +23909,8 @@
 
             if (mode === 'superheavy') {
                 Object.entries(RECOVERED_SUPERHEAVY_BASELINE).forEach(([sn, info]) => {
-                    stats[sn] = info.flights;
+                    const baseDate = info.fallbackFlights && info.fallbackFlights[0] ? Date.parse(info.fallbackFlights[0].date) || 0 : 0;
+                    stats[sn] = { flights: info.flights, lastDate: baseDate };
                 });
                 allMissions.forEach(m => {
                     if (m.category !== 'starship') return;
@@ -23918,18 +23919,24 @@
                     const num = parseInt(sn.slice(1), 10);
                     if (num < 19) return;
                     const fl = Number(m.boosterFlightNum) || 1;
-                    if (!stats[sn] || stats[sn] < fl) stats[sn] = fl;
+                    const dt = Date.parse(m.date || '') || 0;
+                    if (!stats[sn]) stats[sn] = { flights: fl, lastDate: dt };
+                    else {
+                        if (fl > stats[sn].flights) stats[sn].flights = fl;
+                        if (dt > stats[sn].lastDate) stats[sn].lastDate = dt;
+                    }
                 });
                 return Object.entries(stats)
-                    .map(([sn, flights]) => ({ sn, flights }))
+                    .map(([sn, info]) => ({ sn, flights: info.flights, lastDate: info.lastDate }))
                     .filter(b => b.flights > 0)
-                    .sort((a, b) => b.flights - a.flights || a.sn.localeCompare(b.sn, undefined, { numeric: true }))
+                    .sort((a, b) => b.flights - a.flights || b.lastDate - a.lastDate || b.sn.localeCompare(a.sn, undefined, { numeric: true }))
                     .slice(0, 10);
             }
 
             if (mode === 'starship') {
                 Object.entries(RECOVERED_STARSHIP_BASELINE).forEach(([sn, info]) => {
-                    stats[sn] = info.flights;
+                    const baseDate = info.fallbackFlights && info.fallbackFlights[0] ? Date.parse(info.fallbackFlights[0].date) || 0 : 0;
+                    stats[sn] = { flights: info.flights, lastDate: baseDate };
                 });
                 allMissions.forEach(m => {
                     if (m.category !== 'starship') return;
@@ -23938,12 +23945,17 @@
                     const num = parseInt(sn.slice(1), 10);
                     if (num < 39) return;
                     const fl = Number(m.shipFlightNum) || 1;
-                    if (!stats[sn] || stats[sn] < fl) stats[sn] = fl;
+                    const dt = Date.parse(m.date || '') || 0;
+                    if (!stats[sn]) stats[sn] = { flights: fl, lastDate: dt };
+                    else {
+                        if (fl > stats[sn].flights) stats[sn].flights = fl;
+                        if (dt > stats[sn].lastDate) stats[sn].lastDate = dt;
+                    }
                 });
                 return Object.entries(stats)
-                    .map(([sn, flights]) => ({ sn, flights }))
+                    .map(([sn, info]) => ({ sn, flights: info.flights, lastDate: info.lastDate }))
                     .filter(b => b.flights > 0)
-                    .sort((a, b) => b.flights - a.flights || a.sn.localeCompare(b.sn, undefined, { numeric: true }))
+                    .sort((a, b) => b.flights - a.flights || b.lastDate - a.lastDate || b.sn.localeCompare(a.sn, undefined, { numeric: true }))
                     .slice(0, 10);
             }
 
