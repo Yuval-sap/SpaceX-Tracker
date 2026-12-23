@@ -24839,24 +24839,42 @@
                             const age = nowMs - workerAt;
                             const data = await wr.json();
                             if (data.results && data.results.length > 0) {
-                                // Outside the critical launch window ([-15m, +15m]), trust the Worker's shared copy up to 10 min.
-                                // Inside the critical launch window, short 2-5 min slips and exact actual T-0 updates happen in
-                                // seconds: require <= 45s freshness. Also NEVER trust a Worker copy whose launch T-0 already
-                                // passed (within the last 90 min) while status is still stuck on pre-flight "Go for Launch" / "TBC"
-                                // — fall through to live Launch Library and relay the fresh answer back to the Worker.
-                                const CRITICAL_LAUNCH_WINDOW_MS = 15 * 60 * 1000;
-                                const isNearLaunchList = (arr) => Array.isArray(arr) && arr.some(l => {
-                                    const t = Date.parse(l && (l.net || l.date));
-                                    return !isNaN(t) && Math.abs(t - nowMs) <= CRITICAL_LAUNCH_WINDOW_MS;
+                                // Outside the critical launch window ([-5m, +5m] for an unconfirmed launch), trust
+                                // the Worker's shared copy up to 10 min. Once Launch Library already confirms In Flight
+                                // (or outside ±5m), no need to bypass the Worker and spend personal LL2 quota. Inside the
+                                // unconfirmed ±5m window, require <= 30s freshness so T-0-anchored polls catch holds/slips
+                                // promptly. Also NEVER trust a Worker copy whose launch T-0 already passed (within 90 min)
+                                // while status is still stuck on pre-flight "Go for Launch" / "TBC".
+                                const CRITICAL_LAUNCH_WINDOW_MS = 5 * 60 * 1000;
+                                const rawStatusOf = (l) => {
+                                    if (!l) return '';
+                                    if (typeof l.status === 'string') return l.status;
+                                    return (l.status && (l.status.name || l.status.abbrev)) || '';
+                                };
+                                const workerConfirmedFlyingIds = new Set();
+                                data.results.forEach(l => {
+                                    if (!l || !l.id) return;
+                                    const st = rawStatusOf(l);
+                                    if (apiStatusMeansActuallyFlying(st)) workerConfirmedFlyingIds.add(String(l.id));
                                 });
-                                const inCriticalWindow = isNearLaunchList(data.results) || isNearLaunchList(dbMissions);
+                                const isUnconfirmedNearLaunch = (arr, skipIds) => Array.isArray(arr) && arr.some(l => {
+                                    if (!l) return false;
+                                    if (skipIds && l.id && skipIds.has(String(l.id))) return false;
+                                    const t = Date.parse(l.net || l.date);
+                                    if (isNaN(t) || Math.abs(t - nowMs) > CRITICAL_LAUNCH_WINDOW_MS) return false;
+                                    if (l.apiConfirmedFlying) return false;
+                                    const st = rawStatusOf(l);
+                                    if (apiStatusMeansActuallyFlying(st) && st.toLowerCase() !== 'in progress') return false;
+                                    return true;
+                                });
+                                const inCriticalWindow = isUnconfirmedNearLaunch(data.results) || isUnconfirmedNearLaunch(dbMissions, workerConfirmedFlyingIds);
                                 const workerStuckPreFlight = data.results.some(l => {
                                     const t = Date.parse(l && l.net);
-                                    const st = String((l && l.status && (l.status.name || l.status.abbrev)) || '').toLowerCase();
+                                    const st = rawStatusOf(l).toLowerCase();
                                     return !isNaN(t) && nowMs >= t && (nowMs - t) <= 90 * 60 * 1000 &&
                                         (st === 'go' || st === 'tbc' || st.includes('go for launch') || st.includes('to be confirmed'));
                                 });
-                                const maxWorkerAgeMs = inCriticalWindow ? 45 * 1000 : 10 * 60 * 1000;
+                                const maxWorkerAgeMs = inCriticalWindow ? 30 * 1000 : 10 * 60 * 1000;
                                 if (age >= -60000 && age <= maxWorkerAgeMs && !workerStuckPreFlight) {
                                     upcomingSource = 'worker';
                                     return (freshUpcoming = data.results);
@@ -25119,45 +25137,62 @@
         // LL2 tier's 15 requests/hour cap even in the busiest tier (4 min = 15/hour exactly),
         // unlike an earlier version of this schedule that dropped to a 60-second window right
         // around T-0 and blew well past the hourly budget.
-        // How long until the next Launch Library refresh, by how close the next launch (or parallel hero launch) is
-        function refreshIntervalMsForNextLaunch() {
-            let intervalMs = 10 * 60 * 1000; // default: no imminent launch, or none at all
-            const nowMs = Date.now();
+        // T-0-anchored refresh checkpoints (seconds relative to T-0):
+        //   T-4:00, T-1:15, T+0:20, T+0:55, T+1:35, T+2:30, T+4:30
+        // Instead of burning ~8 blind 90-second polls across T-5m..T+6m (which can leave up to a
+        // 90-180s blind spot right after T-0), anchor the same budget (<= 7 polls max) to the exact
+        // moments around liftoff where Holds, Scrubs, and In Flight confirmations actually appear —
+        // and immediately relax back to 10-minute cadence as soon as LL2 confirms In Flight (3-4 polls
+        // total for a normal on-time launch, safely within LL2's 15 requests/hour free-tier cap).
+        const LAUNCH_REFRESH_CHECKPOINTS_SEC = [-240, -75, 20, 55, 95, 150, 270];
+        const DEFAULT_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+        const MIN_CHECKPOINT_GAP_MS = 15 * 1000;
+
+        function nextLaunchRefreshDueTimestamp(baseNowMs) {
+            const nowMs = baseNowMs || Date.now();
+            const defaultDueMs = nowMs + DEFAULT_REFRESH_INTERVAL_MS;
+            const seen = new Set();
             const candidates = [];
+            const addCand = (m) => {
+                if (!m || !m.date) return;
+                const key = m.id != null ? String(m.id) : m.date;
+                if (seen.has(key)) return;
+                seen.add(key);
+                candidates.push(m);
+            };
             if (typeof heroParallelMissions !== 'undefined' && heroParallelMissions.length > 0) {
-                heroParallelMissions.forEach(m => { if (m && m.date) candidates.push(m); });
+                heroParallelMissions.forEach(addCand);
             }
-            if (dbMissions.length > 0 && dbMissions[0] && dbMissions[0].date) {
-                candidates.push(dbMissions[0]);
+            if (dbMissions.length > 0 && dbMissions[0]) {
+                addCand(dbMissions[0]);
             }
 
-            if (candidates.length > 0) {
-                // Pick the mission closest to T-0 right now (handles overlapping launches too)
-                let bestDiffMs = Infinity;
-                candidates.forEach(m => {
-                    const d = new Date(m.date).getTime() - nowMs;
-                    if (!isNaN(d) && Math.abs(d) < Math.abs(bestDiffMs)) bestDiffMs = d;
-                });
-                const diffMs = bestDiffMs;
-
-                // Launch Library's free tier allows 15 requests/hour per client.
-                // Tight 90s cadence across T-5min..T+6min (~7-8 reqs) catches last-minute holds/slips AND
-                // exact post-liftoff T-0 updates within ~1 min, while 10min cadence across the rest of the
-                // launch hour (~5 reqs, served by the Worker outside T±10m) keeps the busiest 60-minute
-                // window at <= 13 total polls (and <= 9 direct LL2 calls), leaving plenty of headroom.
-                if (diffMs <= 5 * 60 * 1000 && diffMs >= -6 * 60 * 1000) {
-                    // T-5min through T+6min - catches short holds/slips and exact liftoff T-0 corrections.
-                    intervalMs = 90 * 1000;
-                } else {
-                    // Outside the critical liftoff window: every 10 minutes (served by shared Worker cache),
-                    // capped so we never sleep right past the start of the T-5min live window.
-                    intervalMs = 10 * 60 * 1000;
-                    if (diffMs > 5 * 60 * 1000 && diffMs - intervalMs < 5 * 60 * 1000) {
-                        intervalMs = Math.max(60 * 1000, diffMs - 5 * 60 * 1000);
+            let earliestCheckpointDueMs = Infinity;
+            candidates.forEach(m => {
+                // Once Launch Library itself confirmed In Flight (or a final outcome), stop tight T-0 polling
+                // and drop immediately back to the relaxed 10-minute cadence.
+                if (m.apiConfirmedFlying) return;
+                const tMs = new Date(m.date).getTime();
+                if (isNaN(tMs)) return;
+                for (let i = 0; i < LAUNCH_REFRESH_CHECKPOINTS_SEC.length; i++) {
+                    const cpMs = tMs + LAUNCH_REFRESH_CHECKPOINTS_SEC[i] * 1000;
+                    if (cpMs >= nowMs + MIN_CHECKPOINT_GAP_MS) {
+                        if (cpMs < earliestCheckpointDueMs) earliestCheckpointDueMs = cpMs;
+                        break; // checkpoints are ascending; first future one for this mission is earliest
                     }
                 }
+            });
+
+            if (earliestCheckpointDueMs < defaultDueMs) {
+                return { dueMs: earliestCheckpointDueMs, anchored: true };
             }
-            return intervalMs;
+            return { dueMs: defaultDueMs, anchored: false };
+        }
+
+        // How long until the next Launch Library refresh, by how close the next launch (or parallel hero launch) is
+        function refreshIntervalMsForNextLaunch(baseNowMs) {
+            const nowMs = baseNowMs || Date.now();
+            return Math.max(MIN_CHECKPOINT_GAP_MS, nextLaunchRefreshDueTimestamp(nowMs).dueMs - nowMs);
         }
 
         // lastFetchMs: when the data now on screen was fetched, if not just now - a page load showing data saved a
@@ -25167,9 +25202,13 @@
                 clearTimeout(refreshIntervalId);
                 refreshIntervalId = null;
             }
-            const intervalMs = refreshIntervalMsForNextLaunch();
-            nextLaunchRefreshDueMs = (lastFetchMs || Date.now()) + intervalMs;
-            refreshIntervalId = setTimeout(runLaunchDataRefreshCycle, Math.max(0, nextLaunchRefreshDueMs - Date.now()));
+            const nowMs = Date.now();
+            const baseMs = lastFetchMs || nowMs;
+            const plan = nextLaunchRefreshDueTimestamp(baseMs);
+            // Anchored T-0 checkpoints fire at their exact wall-clock target (clamped >= 15s after baseMs);
+            // outside the T-0 window, default 10-min cadence counts from baseMs (lastFetchMs or now).
+            nextLaunchRefreshDueMs = plan.dueMs;
+            refreshIntervalId = setTimeout(runLaunchDataRefreshCycle, Math.max(0, nextLaunchRefreshDueMs - nowMs));
         }
 
         // The actual "fetch + reschedule" work for one refresh tick - factored out of
@@ -25403,6 +25442,7 @@
                 // flight profile, gets an hour and a half.
                 const flightWindowMs = missionInFlightWindowMs(m);   // until 5 min after SpaceX's last timeline event (or 60/90 min)
                 const flyingNow = apiStatusMeansActuallyFlying(statusLower);
+                m.apiConfirmedFlying = flyingNow;
                 const windowStillOpen = isLaunchWindowStillOpen(m.windowStartAt, m.windowEndAt, now.getTime());
 
                 // BUG FIX (see below): a mission is "unresolved" whenever the source has not
@@ -34595,8 +34635,9 @@ setTimeout(() => {
                 const cacheNearOrStuck = Array.isArray(parsedCachedLaunches) && parsedCachedLaunches.some(l => {
                     const t = Date.parse(l && l.net);
                     if (isNaN(t)) return false;
-                    if (Math.abs(t - nowMsInit) <= 15 * 60 * 1000) return true;
                     const st = String((l && l.status && (l.status.name || l.status.abbrev)) || '').toLowerCase();
+                    if (apiStatusMeansActuallyFlying(st)) return false;
+                    if (Math.abs(t - nowMsInit) <= 5 * 60 * 1000) return true;
                     return nowMsInit >= t && (nowMsInit - t) <= 90 * 60 * 1000 &&
                         (st === 'go' || st === 'tbc' || st.includes('go for launch') || st.includes('to be confirmed'));
                 });
