@@ -2588,31 +2588,38 @@ function logoCanvas(color = '#121418') {
   g.beginPath(); g.moveTo(300, 262); g.quadraticCurveTo(520, 90, 900, 70); g.quadraticCurveTo(560, 130, 352, 318); g.closePath(); g.fill();
   return c;
 }
-// a ship's painted name over its serial, white, reading bottom-to-top; the name in a smaller face so it runs exactly as
-// long as the serial
+// a ship's painted name over its serial, reading bottom-to-top; the name in a smaller face so it runs exactly as
+// long as the serial (white with outline on S42, black from S43 onward per NSF photos)
 const NAME_Y = ringY(60) + 0.51, NAME_A = 1.12;                  // its middle: above the slot's right end, on the steel just left of the black strip
-function namedSerialCanvas(name, serial) {
+function namedSerialCanvas(name, serial, dark = false) {
   const W = 512, H = 1024, c = mkCanvas(W, H), g = c.getContext('2d');
   g.translate(W / 2, H / 2); g.rotate(-Math.PI / 2);             // the text runs up the hull; its "up" is to the left
   const F = (p) => `700 ${p}px 'Arial Narrow', 'Roboto Condensed', Arial, sans-serif`, span = H * 0.9;
   const fit = (t) => { let px = 400; g.font = F(px); while (g.measureText(t).width > span && px > 20) g.font = F(--px); return px; };
   const ps = fit(serial); g.font = F(ps); const sw = g.measureText(serial).width;
   let pn = ps; g.font = F(pn); while (g.measureText(name).width > sw && pn > 10) g.font = F(--pn);   // the name as long as the serial, no longer
-  g.fillStyle = '#f2f2f0'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  g.fillStyle = dark ? '#111317' : '#f2f2f0'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
   const gap = pn * 0.25, total = pn * 0.75 + gap + ps * 0.74, top = -total / 2;
   g.strokeStyle = 'rgba(8, 9, 11, 0.95)'; g.lineJoin = 'round';                  // a fine black outline under the white
-  g.font = F(pn); g.lineWidth = Math.max(3, ps * 0.03);   /* (the same outline as the serial's, not thinner) */ g.strokeText(name, 0, top + pn * 0.75); g.fillText(name, 0, top + pn * 0.75);
-  g.font = F(ps); g.lineWidth = Math.max(3, ps * 0.03); g.strokeText(serial, 0, top + pn * 0.75 + gap + ps * 0.74); g.fillText(serial, 0, top + pn * 0.75 + gap + ps * 0.74);
+  g.font = F(pn); g.lineWidth = Math.max(3, ps * 0.03);
+  if (!dark) g.strokeText(name, 0, top + pn * 0.75);
+  g.fillText(name, 0, top + pn * 0.75);
+  g.font = F(ps); g.lineWidth = Math.max(3, ps * 0.03);
+  if (!dark) g.strokeText(serial, 0, top + pn * 0.75 + gap + ps * 0.74);
+  g.fillText(serial, 0, top + pn * 0.75 + gap + ps * 0.74);
   return c;
 }
-// ship serial ("S41"), running top-to-bottom, below the left end of the Pez slot (NSF photo of S42)
-function serialCanvas(text, upward = false) {
+// ship / booster serial ("S43", "B23"), black industrial sans-serif reading bottom-to-top when upward=true (NSF photo of S43)
+function serialCanvas(text, upward = false, boldBlock = false) {
   const c = mkCanvas(256, 768), g = c.getContext('2d');
   g.translate(128, 384); g.rotate(upward ? -Math.PI / 2 : Math.PI / 2);
   // as big as the canvas allows: the real marking fills most of a steel ring
-  let px = 300; const F = p => `700 ${p}px 'Arial Narrow', 'Roboto Condensed', Arial, sans-serif`;
-  g.font = F(px); while (g.measureText(text).width > 730 && px > 60) g.font = F(--px);
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#121418';
+  let px = 300;
+  const F = p => boldBlock
+    ? `900 ${p}px 'Inter', 'Arial Black', 'Helvetica Neue', Arial, sans-serif`
+    : `700 ${p}px 'Arial Narrow', 'Roboto Condensed', Arial, sans-serif`;
+  g.font = F(px); while (g.measureText(text).width > 710 && px > 60) g.font = F(--px);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#111317';
   g.fillText(text, 0, 10);
   return c;
 }
@@ -2821,8 +2828,8 @@ function serialCanvas(text, upward = false) {
   // painted on carries it white on the black instead: above the Pez slot's right end, close in to the black part's
   // corner, the name over the serial at the same width ("DON'T PANIC" / "S42", photo of Ship 42)
   const SHIP_NAMES = { 42: "DON'T PANIC" };
-  if (sh > 0 && SHIP_NAMES[sh]) decal(sPay, 's-payload', namedSerialCanvas(SHIP_NAMES[sh], `S${sh}`), NAME_Y, LEEWARD + NAME_A, 1.0, 2.0);
-  else if (sh > 0) decal(sPay, 's-payload', serialCanvas(`S${sh}`, true), ringY(59) + 0.1, LEEWARD + 1.1, 0.6, 1.8);   // just outboard of the black strip
+  if (sh > 0 && SHIP_NAMES[sh]) decal(sPay, 's-payload', namedSerialCanvas(SHIP_NAMES[sh], `S${sh}`, sh >= 43), NAME_Y, LEEWARD + NAME_A, 1.0, 2.0);
+  else if (sh > 0) decal(sPay, 's-payload', serialCanvas(`S${sh}`, true, sh >= 43), ringY(59) + 0.1, LEEWARD + (sh >= 43 ? 1.13 : 1.1), sh >= 43 ? 0.62 : 0.6, sh >= 43 ? 1.65 : 1.8);   // black stencil just outboard of the black strip (S43+ NSF photo)
   // two raised fairings (raceways) from just under the slot down to the aft skirt; a joint cuff every few rings.
   // Their inner side is pressed onto the skin's outside: centred just outside the hull, the rest poked through the
   // skin and showed as two rods inside the open aft skirt, seen from below
@@ -3124,6 +3131,107 @@ function serialCanvas(text, upward = false) {
       for (const sg of [-1, 1]) {
         for (const [dy, d, D] of [[pairTop, 1.776, 0.21], [pairTop - 0.21, 1.776, 0.21], [1.54, 1.743, 0.3], [0.32, 1.761, 0.17], [-4.17, 1.734, 0.19]])
           holeAt(bTop + dy, WINDWARD + sg * d, D);
+      }
+      // Ship 43 on (Max Evans NSF photo of S43): horizontal rectangular steel-wool / metallic-mesh catch-pad strip
+      // mounted across the black TPS flank on BOTH sides between the touching upper port pair (bTop + 3.97 m) and the
+      // ringed port (bTop + 1.54 m), running from just inside the steel border (d=1.908) to the hex tile edge (d=1.622).
+      if (sh >= 43) {
+        const yPad = bTop + 3.14, hPad = 0.24, dStart = 1.622, dEnd = 1.908;
+        const rIn = R + 0.042, rOut = R + 0.068;
+        const W = 1024, H = 256, c = mkCanvas(W, H), g = c.getContext('2d');
+        const bc = mkCanvas(W, H), bg = bc.getContext('2d');
+        g.fillStyle = '#6f747c'; g.fillRect(0, 0, W, H);
+        bg.fillStyle = '#555555'; bg.fillRect(0, 0, W, H);
+        let sd = 4343; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+        // Woven knitted wire-mesh / steel-wool grid (fine diagonal & orthogonal metallic strands)
+        for (let y = 0; y < H; y += 5) {
+          g.fillStyle = (y % 10 === 0) ? 'rgba(205,210,218,0.42)' : 'rgba(42,46,52,0.38)';
+          g.fillRect(0, y, W, 2);
+          bg.fillStyle = (y % 10 === 0) ? '#c8c8c8' : '#323232';
+          bg.fillRect(0, y, W, 2);
+        }
+        for (let x = 0; x < W; x += 6) {
+          g.fillStyle = (x % 12 === 0) ? 'rgba(195,200,208,0.38)' : 'rgba(38,42,48,0.34)';
+          g.fillRect(x, 0, 2, H);
+          bg.fillStyle = (x % 12 === 0) ? '#bdbdbd' : '#2e2e2e';
+          bg.fillRect(x, 0, 2, H);
+        }
+        // Fine fibrous steel-wool glint speckles across the pad
+        for (let i = 0; i < 4200; i++) {
+          const x = rnd() * W, y = rnd() * H, len = 3 + rnd() * 9, ang = (rnd() - 0.5) * 1.4;
+          const v = rnd() < 0.55 ? (170 + (rnd() * 65 | 0)) : (50 + (rnd() * 45 | 0));
+          g.strokeStyle = `rgba(${v},${v + 2},${v + 5},0.35)`; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len); g.stroke();
+        }
+        // Subtle perimeter frame bevel + 2 vertical pad-segment joints (3 joined rectangular steel-wool pads per photo)
+        g.fillStyle = 'rgba(22,24,28,0.8)';
+        g.fillRect(0, 0, W, 8); g.fillRect(0, H - 8, W, 8);
+        g.fillRect(0, 0, 8, H); g.fillRect(W - 8, 0, 8, H);
+        bg.fillStyle = '#181818';
+        bg.fillRect(0, 0, W, 8); bg.fillRect(0, H - 8, W, 8);
+        for (const sx of [Math.round(W * 0.34), Math.round(W * 0.68)]) {
+          g.fillStyle = 'rgba(18,20,24,0.88)'; g.fillRect(sx - 4, 0, 8, H);
+          g.fillStyle = 'rgba(215,220,226,0.35)'; g.fillRect(sx + 4, 0, 2, H);
+          bg.fillStyle = '#101010'; bg.fillRect(sx - 4, 0, 8, H);
+        }
+        const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso;
+        const bump = new THREE.CanvasTexture(bc); bump.anisotropy = maxAniso;
+        const padMat = new THREE.MeshStandardMaterial({
+          map: tex, bumpMap: bump, bumpScale: 1.5, metalness: 0.68, roughness: 0.56, side: THREE.DoubleSide
+        });
+        padMat.clippingPlanes = CLIPS; padMat.clipIntersection = true;
+        const edgeMat = new THREE.MeshStandardMaterial({ color: 0x3b3f47, metalness: 0.65, roughness: 0.6, side: THREE.DoubleSide });
+        edgeMat.clippingPlanes = CLIPS; edgeMat.clipIntersection = true;
+        const buildCurvedPad = (a0, a1, y0, y1) => {
+          const N = 24, pos = [], uv = [], idx = [];
+          // Outer face (textured steel wool)
+          for (let j = 0; j <= 1; j++) {
+            const y = j ? y1 : y0;
+            for (let i = 0; i <= N; i++) {
+              const t = i / N, a = a0 + (a1 - a0) * t;
+              pos.push(Math.sin(a) * rOut, y, Math.cos(a) * rOut);
+              uv.push(t, j);
+            }
+          }
+          for (let i = 0; i < N; i++) {
+            const p0 = i, p1 = i + 1, p2 = (N + 1) + i, p3 = p2 + 1;
+            idx.push(p0, p1, p2, p1, p3, p2);
+          }
+          const gOuter = new THREE.BufferGeometry();
+          gOuter.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          gOuter.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+          gOuter.setIndex(idx); gOuter.computeVertexNormals();
+          const mOuter = new THREE.Mesh(gOuter, padMat);
+          mOuter.userData.part = 's-payload'; mOuter.userData.label = 'Catch pad (steel wool strip)';
+          mOuter.castShadow = mOuter.receiveShadow = true;
+          sPay.add(mOuter);
+          // Thin 3D side walls (top, bottom, and both vertical ends) so the pad has real thickness from oblique angles
+          const ePos = [], eIdx = [];
+          const pushQuad = (A, B, C, D) => {
+            const k = ePos.length / 3;
+            ePos.push(...A, ...B, ...C, ...D);
+            eIdx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+          };
+          const pt = (r, a, y) => [Math.sin(a) * r, y, Math.cos(a) * r];
+          for (let i = 0; i < N; i++) {
+            const aa = a0 + (a1 - a0) * (i / N), ab = a0 + (a1 - a0) * ((i + 1) / N);
+            pushQuad(pt(rIn, aa, y1), pt(rIn, ab, y1), pt(rOut, aa, y1), pt(rOut, ab, y1));
+            pushQuad(pt(rOut, aa, y0), pt(rOut, ab, y0), pt(rIn, aa, y0), pt(rIn, ab, y0));
+          }
+          pushQuad(pt(rIn, a0, y0), pt(rOut, a0, y0), pt(rIn, a0, y1), pt(rOut, a0, y1));
+          pushQuad(pt(rOut, a1, y0), pt(rIn, a1, y0), pt(rOut, a1, y1), pt(rIn, a1, y1));
+          const gEdge = new THREE.BufferGeometry();
+          gEdge.setAttribute('position', new THREE.Float32BufferAttribute(ePos, 3));
+          gEdge.setIndex(eIdx); gEdge.computeVertexNormals();
+          const mEdge = new THREE.Mesh(gEdge, edgeMat);
+          mEdge.userData.part = 's-payload'; mEdge.userData.label = 'Catch pad (steel wool strip)';
+          sPay.add(mEdge);
+        };
+        for (const sg of [-1, 1]) {
+          const a0 = WINDWARD + sg * (sg > 0 ? dStart : dEnd);
+          const a1 = WINDWARD + sg * (sg > 0 ? dEnd : dStart);
+          buildCurvedPad(a0, a1, yPad - hPad / 2, yPad + hPad / 2);
+        }
       }
     }
     // 4. two small black sensor bumps on the band's row of slots, either side of the raceways

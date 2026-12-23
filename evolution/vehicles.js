@@ -436,7 +436,11 @@ async function starshipModel(renderer, version) {
   }
   const run = new Function('THREE', 'mergeGeometries', 'renderer', 'scene', 'isMobile', 'maxAniso', 'location', 'NO_SERIAL',
     code + '\nreturn { groups, parts, fluids, engines, deployer, R };');
-  const q = new URLSearchParams(); q.set('s', version >= 3 ? '42' : version === 2 ? '35' : '28'); q.set('b', version >= 3 ? '20' : version === 2 ? '14' : '10');
+  const latest = (typeof window !== 'undefined' && typeof window.getLatestFlownStarshipSerials === 'function')
+    ? window.getLatestFlownStarshipSerials() : null;
+  const latestS = String((latest && latest.s) || 43);
+  const latestB = String((latest && latest.b) || 23);
+  const q = new URLSearchParams(); q.set('s', version >= 3 ? latestS : version === 2 ? '35' : '28'); q.set('b', version >= 3 ? latestB : version === 2 ? '14' : '10');
   return run(THREE, mergeGeometries, renderer, new THREE.Scene(), false, renderer.capabilities.getMaxAnisotropy(), { search: '?' + q.toString() }, version === 4);
 }
 // V4's ship: ~70 m in place of V3's 52.1 m, all of it added in the tanks - everything above a cut through the methane

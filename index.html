@@ -755,6 +755,7 @@
         #doc-ep1-title,
         #doc-ep2-title,
         #doc-ep3-title,
+        #doc-ep4-title,
         #doc-ep5-title,
         .modal-subhead,
         #sticky-countdown,
@@ -3530,6 +3531,7 @@
         body.mars-theme #doc-ep1-title,
         body.mars-theme #doc-ep2-title,
         body.mars-theme #doc-ep3-title,
+        body.mars-theme #doc-ep4-title,
         body.mars-theme #doc-ep5-title,
         body.mars-theme .modal-subhead,
         body.mars-theme #sticky-countdown,
@@ -4134,6 +4136,7 @@
         body.moon-theme #doc-ep1-title,
         body.moon-theme #doc-ep2-title,
         body.moon-theme #doc-ep3-title,
+        body.moon-theme #doc-ep4-title,
         body.moon-theme #doc-ep5-title,
         body.moon-theme .modal-subhead,
         body.moon-theme #sticky-countdown,
@@ -12659,6 +12662,10 @@
             if (ep4Desc) ep4Desc.innerText = DOC_EP4_DESC_I18N[key] || DOC_EP4_DESC_I18N.en;
             const ep5Desc = document.getElementById('doc-ep5-desc');
             if (ep5Desc) ep5Desc.innerText = DOC_EP5_DESC_I18N[key] || DOC_EP5_DESC_I18N.en;
+            if (typeof fitAllTitlesOneLine === 'function') {
+                const strip = document.getElementById('documentary-strip');
+                if (strip) fitAllTitlesOneLine(strip);
+            }
         }
 
         // Manual transliterations for the real-world launch site names that show up in
@@ -13288,7 +13295,36 @@
         // Interactive 3D Starship (starship-3d.html) in a full-screen same-origin iframe. The viewer
         // reads this page's <html lang> and currentUnitSystem itself, so it follows the site's
         // language/unit switches live. The iframe is unloaded on close so it stops rendering.
-        const STARSHIP_SIM_VERSION = '74';
+        const STARSHIP_SIM_VERSION = '75';
+        // Resolves the most recently flown Starship V3 ship & booster serial numbers from live
+        // mission data (currently S43 & B23 from Flight 16), used by the Evolution V3 3D viewer
+        // and the standalone Starship 3D model so they always reflect the latest launched flight.
+        window.getLatestFlownStarshipSerials = function () {
+            const fallback = { s: 43, b: 23 };
+            try {
+                const upcomingLive = (typeof dbMissions !== 'undefined' && Array.isArray(dbMissions) ? dbMissions : [])
+                    .filter(m => (m.status || '').toLowerCase() === 'in progress');
+                const past = typeof rawPastMissions !== 'undefined' && Array.isArray(rawPastMissions) ? rawPastMissions : [];
+                const flown = [...past, ...upcomingLive]
+                    .filter(m => m && m.category === 'starship')
+                    .sort((a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0));
+                let s = null, b = null;
+                for (const m of flown) {
+                    if (!s) {
+                        const sm = String(m.shipSerial || m.shipLabel || '').match(/(?:ship\s*|s)(\d{1,3})\b/i);
+                        if (sm) s = parseInt(sm[1], 10);
+                    }
+                    if (!b) {
+                        const bm = String(m.boosterSerial || m.booster || '').match(/(?:booster\s*|\bb)(\d{1,3})\b/i);
+                        if (bm) b = parseInt(bm[1], 10);
+                    }
+                    if (s && b) break;
+                }
+                return { s: s || fallback.s, b: b || fallback.b };
+            } catch (e) {
+                return fallback;
+            }
+        };
         function openStarshipSim() {
             const modal = document.getElementById('starship-sim-modal');
             const frame = document.getElementById('starship-sim-frame');
@@ -13304,6 +13340,11 @@
             // opened from a shared link (the sim's own Share button): same flight details, plus the picked part
             const dl = window.simDeepLink;
             if (dl) for (const k of ['f', 'b', 'bf', 's', 'sf', 'n', 'part']) if (dl.get(k)) qs.set(k, dl.get(k));
+            if (!qs.has('s') && !qs.has('b')) {
+                const latest = window.getLatestFlownStarshipSerials();
+                if (latest.s) qs.set('s', String(latest.s));
+                if (latest.b) qs.set('b', String(latest.b));
+            }
             qs.set('v', STARSHIP_SIM_VERSION);   // bump on every sim change so browsers don't show a cached old copy
             frame.src = 'starship-3d.html?' + qs.toString();
             lockBodyScroll();
@@ -16326,7 +16367,7 @@
                                 <div class="doc-card-fade pointer-events-none absolute -top-12 -bottom-4 -inset-x-4 sm:-bottom-5 sm:-inset-x-5 md:-bottom-6 md:-inset-x-6"></div>
                                 <div class="relative">
                                     <h4 id="doc-ep1-title" translate="no"
-                                        class="font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
+                                        class="mission-title-fit whitespace-nowrap overflow-hidden font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
                                         Episode 1 - Critical Path</h4>
                                     <p class="mission-card-desc text-xs text-zinc-400 line-clamp-4">The path to launch is filled with obstacles
                                         and success is only possible through the tireless efforts of many working together
@@ -16350,7 +16391,7 @@
                                 <div class="doc-card-fade pointer-events-none absolute -top-12 -bottom-4 -inset-x-4 sm:-bottom-5 sm:-inset-x-5 md:-bottom-6 md:-inset-x-6"></div>
                                 <div class="relative">
                                     <h4 id="doc-ep2-title" translate="no"
-                                        class="font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
+                                        class="mission-title-fit whitespace-nowrap overflow-hidden font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
                                         Episode 2 - Test Like You Fly</h4>
                                     <p class="mission-card-desc text-xs text-zinc-400 line-clamp-4">Three years since the first flight of
                                         Starship, the next generation is here. New ship. New booster. New engines. New pad and
@@ -16374,7 +16415,7 @@
                                 <div class="doc-card-fade pointer-events-none absolute -top-12 -bottom-4 -inset-x-4 sm:-bottom-5 sm:-inset-x-5 md:-bottom-6 md:-inset-x-6"></div>
                                 <div class="relative">
                                     <h4 id="doc-ep3-title" translate="no"
-                                        class="font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
+                                        class="mission-title-fit whitespace-nowrap overflow-hidden font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
                                         Episode 3 - Holy Grail Of Rocketry</h4>
                                     <p id="doc-ep3-desc" translate="no" class="mission-card-desc text-xs text-zinc-400 line-clamp-4 notranslate">A fully and rapidly reusable rocket
                                         will fundamentally change how humanity accesses outer space. "The Holy Grail of Rocketry"
@@ -16398,7 +16439,7 @@
                                 <div class="doc-card-fade pointer-events-none absolute -top-12 -bottom-4 -inset-x-4 sm:-bottom-5 sm:-inset-x-5 md:-bottom-6 md:-inset-x-6"></div>
                                 <div class="relative">
                                     <h4 id="doc-ep4-title" translate="no"
-                                        class="font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
+                                        class="mission-title-fit whitespace-nowrap overflow-hidden font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
                                         Episode 4 - Go For Orbit</h4>
                                     <p id="doc-ep4-desc" translate="no" class="mission-card-desc text-xs text-zinc-400 line-clamp-4 notranslate">More than a dozen flight tests and
                                         years of development, with countless hours worked by SpaceX engineers and technicians, all
@@ -16422,7 +16463,7 @@
                                 <div class="doc-card-fade pointer-events-none absolute -top-12 -bottom-4 -inset-x-4 sm:-bottom-5 sm:-inset-x-5 md:-bottom-6 md:-inset-x-6"></div>
                                 <div class="relative">
                                     <h4 id="doc-ep5-title" translate="no"
-                                        class="font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
+                                        class="mission-title-fit whitespace-nowrap overflow-hidden font-semibold mb-1.5 text-sm sm:text-base md:text-lg text-white transition-colors duration-500 notranslate">
                                         Episode 5 - Don't Panic</h4>
                                     <p id="doc-ep5-desc" translate="no" class="mission-card-desc text-xs text-zinc-400 line-clamp-4 notranslate">Full and rapid reusability of
                                         rockets is one of the most daunting engineering challenges humanity has ever undertaken,

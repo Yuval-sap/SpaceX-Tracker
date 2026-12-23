@@ -119,8 +119,10 @@ function frame(v, H = v.h) {
 export async function show(stage, v, stillCurrent) {
   if (!renderer) init(stage);
   if (!raf) loop();
-  let model = cache.get(v.id);
-  if (!model) { model = await buildVehicle(v.id, renderer, env); cache.set(v.id, model); }
+  const latest = v.id === 'ssv3' && typeof window.getLatestFlownStarshipSerials === 'function' ? window.getLatestFlownStarshipSerials() : null;
+  const cacheKey = latest ? `${v.id}:${latest.s}:${latest.b}` : v.id;
+  let model = cache.get(cacheKey);
+  if (!model) { model = await buildVehicle(v.id, renderer, env); cache.set(cacheKey, model); }
   if (!stillCurrent()) return;
   holder.clear(); holder.add(model); lastV = v;
   // a Starship stands stacked when shown (its ship back on the booster, if it was left apart)
