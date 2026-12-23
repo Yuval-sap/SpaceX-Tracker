@@ -35550,8 +35550,8 @@ if (heroNameEl) {
             const now = Date.now();
             const at = x => new Date(x.date).getTime();
             const hero = window.appHeroLaunch;
-            const flying = hero && at(hero) <= now && now - at(hero) < missionInFlightWindowMs(hero) ? hero : null;
-            const m = flying || dbMissions.find(x => at(x) > now);
+            const activeHero = hero && (window.appHeroHold || (at(hero) <= now && now - at(hero) < missionInFlightWindowMs(hero))) ? hero : null;
+            const m = activeHero || dbMissions.find(x => at(x) > now);
             if (!m) return;
             const wd = launchWatchDict();
             const lang = (document.documentElement.lang || 'en').toLowerCase();
@@ -35576,7 +35576,8 @@ if (heroNameEl) {
             }
             const data = JSON.stringify({ id: String(m.id), name: reminderMissionName(m.name), t0: m.date, image: abs(m.image),
                 labels: { next: wd.next, current: wd.current || wd.next, upcoming: wd.upcoming || wd.next, status: ld.status || LAUNCH_LABEL_I18N.en.status,
-                    liftoff: ld.launchNow || LAUNCH_LABEL_I18N.en.launchNow, inProgress: ld.missionInProgress || LAUNCH_LABEL_I18N.en.missionInProgress },
+                    liftoff: ld.launchNow || LAUNCH_LABEL_I18N.en.launchNow, inProgress: ld.missionInProgress || LAUNCH_LABEL_I18N.en.missionInProgress,
+                    hold: ld.holdDelayed || LAUNCH_LABEL_I18N.en.holdDelayed },
                 // the widget in the site's direction and its mode's display font
                 rtl: document.documentElement.dir === 'rtl' || /^(iw|he|ar)/.test(lang),
                 // the upcoming launches widget writes the dates in the site's language

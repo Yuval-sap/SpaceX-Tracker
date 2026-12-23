@@ -90,10 +90,39 @@ public class LaunchWatchJob extends JobService {
         }
         NextLaunchWidget.setLaunchLibraryList(context, list, fetchedAt);
         NextLaunchWidget.listImage(context);
-        // the widget's launch, while still ahead (or flying): it moves on only when the copy has it later than now - a
-        // copy that doesn't (or no longer lists it) and still says T-0 is ahead is wrong about it, so it stays
+        // If the widget's current launch is reported On Hold / Delayed / Scrubbed in Launch Library (even with
+        // net <= now), flip the widget out of fake in-flight mode immediately instead of skipping over it.
         String cur = NextLaunchWidget.currentId(context);
         long curT0 = NextLaunchWidget.currentT0(context);
+        if (!cur.isEmpty()) {
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject l = results.optJSONObject(i);
+                if (l == null || !cur.equals(l.optString("id"))) continue;
+                JSONObject stObj = l.optJSONObject("status");
+                String stText = stObj != null
+                        ? (stObj.optString("name", "") + " " + stObj.optString("abbrev", "")).toLowerCase(java.util.Locale.ROOT)
+                        : "";
+                boolean isHold = stText.contains("hold") || stText.contains("delay") || stText.contains("scrub")
+                        || stText.contains("cancel") || stText.contains("abort")
+                        || stText.contains("tbd") || stText.contains("tbc");
+                long net = LaunchWatch.parseIso(l.optString("net", ""));
+                if (isHold) {
+                    NextLaunchWidget.setBackgroundHold(context, cur, true);
+                    if (net > now && Math.abs(net - curT0) >= 60 * 1000L) {
+                        NextLaunchWidget.setNext(context, cur, l.optString("name", ""), net,
+                                l.optString("image", ""), null, false);
+                    } else {
+                        NextLaunchWidget.render(context);
+                    }
+                    return;
+                } else {
+                    NextLaunchWidget.setBackgroundHold(context, cur, false);
+                }
+                break;
+            }
+        }
+        // the widget's launch, while still ahead (or flying): it moves on only when the copy has it later than now - a
+        // copy that doesn't (or no longer lists it) and still says T-0 is ahead is wrong about it, so it stays
         if (!cur.isEmpty() && curT0 > now) {
             boolean ahead = false;
             for (int i = 0; i < results.length(); i++) {

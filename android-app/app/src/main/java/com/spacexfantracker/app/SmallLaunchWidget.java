@@ -67,11 +67,13 @@ public class SmallLaunchWidget extends AppWidgetProvider {
         if (name.isEmpty()) name = context.getString(R.string.app_name);
         long t0 = p.getLong("t0", 0);
         long now = System.currentTimeMillis();
+        boolean hold = NextLaunchWidget.isOnHold(p, site, id);
         boolean ahead = t0 > 0 && now < t0;
-        boolean flying = t0 > 0 && !ahead && now < t0 + NextLaunchWidget.flightMs(p, site);
+        boolean flying = t0 > 0 && !ahead && !hold && now < t0 + NextLaunchWidget.flightMs(p, site);
         long elapsedMs = now - t0;
         String status = flying ? NextLaunchWidget.flightStatus(site, id, labels, elapsedMs / 1000.0)[0] : null;
         String label = flying ? labels.optString("current", "Current launch") : labels.optString("next", "Next launch");
+        String holdLabel = labels.optString("hold", "HOLD / DELAYED");
 
         Bitmap photo = NextLaunchWidget.loadImage(context);
         for (int wid : ids) {
@@ -79,8 +81,9 @@ public class SmallLaunchWidget extends AppWidgetProvider {
             if (photo != null) v.setImageViewBitmap(R.id.widget_image, photo);
             int[] size = NextLaunchWidget.sizeDp(context, m, wid, 120, 120);
             v.setImageViewBitmap(R.id.widget_text, draw(context, size[0], size[1], rtl, st, label, name, ahead ? t0 - now : -1,
-                    NextLaunchWidget.onHold(site, id), status));
-            v.setContentDescription(R.id.widget_text, label + ": " + name + (status != null ? ". " + status : ""));
+                    hold, holdLabel, status));
+            v.setContentDescription(R.id.widget_text, label + ": " + name
+                    + (status != null ? ". " + status : (hold && !ahead ? ". " + holdLabel : "")));
             if (flying) {
                 String format = elapsedMs < 3600_000L ? "T+00:%s" : elapsedMs < 36_000_000L ? "T+0%s" : "T+%s";
                 v.setChronometer(R.id.widget_tplus, SystemClock.elapsedRealtime() - elapsedMs, format, true);
@@ -101,7 +104,7 @@ public class SmallLaunchWidget extends AppWidgetProvider {
      * the name over the status, above the T+ clock (the layout's own view, the bottom kept for it).
      */
     private static Bitmap draw(Context c, int wDp, int hDp, boolean rtl, NextLaunchWidget.Style st, String label, String name,
-                               long leftMs, boolean hold, String status) {
+                               long leftMs, boolean hold, String holdLabel, String status) {
         float s = NextLaunchWidget.scale(c, wDp, hDp), k = NextLaunchWidget.textScale(c, s);
         int W = Math.round(wDp * s), H = Math.round(hDp * s);
         Bitmap b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
@@ -125,6 +128,16 @@ public class SmallLaunchWidget extends AppWidgetProvider {
             NextLaunchWidget.fitToWidth(statusText, sp, fullW);   // one line, all of it - smaller rather than cut
             bottomL = NextLaunchWidget.layout(statusText, sp, fullW, 1, rtl);
             bottomTop = H - padB - 18 * s - 2 * s - bottomL.getHeight();
+            NextLaunchWidget.draw(cv, bottomL, pad, bottomTop);
+        } else if (hold && leftMs <= 5 * 60 * 1000L) {
+            // On Hold within 5 minutes of T-0 (or after T-0): localized "HOLD / DELAYED" in amber
+            String hText = (holdLabel != null && !holdLabel.isEmpty()) ? holdLabel : "HOLD / DELAYED";
+            TextPaint hp = NextLaunchWidget.paint(NextLaunchWidget.font(c, st.boldOther), 13 * k, 0xFFF59E0B, -0.02f);
+            CharSequence holdText = NextLaunchWidget.mixed(hText, NextLaunchWidget.font(c, st.boldLatin), st.cover,
+                    NextLaunchWidget.font(c, st.boldOther));
+            NextLaunchWidget.fitToWidth(holdText, hp, fullW);
+            bottomL = NextLaunchWidget.layout(holdText, hp, fullW, 1, rtl);
+            bottomTop = H - padB - bottomL.getHeight();
             NextLaunchWidget.draw(cv, bottomL, pad, bottomTop);
         } else {
             // the time left, left to right, at the start side - smaller when it doesn't fit the width

@@ -222,9 +222,12 @@ public class NextLaunchWidget extends AppWidgetProvider {
         SharedPreferences p = prefs(context);
         if (!fromSite) {
             // a launch in flight stays until it leaves the hero - Launch Library lists only the ones still ahead
+            // (a launch on hold/scrubbed is NOT in flight, so don't lock out a fresh update for it)
+            String curId = p.getString("id", "");
             long curT0 = p.getLong("t0", 0);
             long now = System.currentTimeMillis();
-            if (!id.equals(p.getString("id", "")) && curT0 > 0 && now >= curT0 && now < curT0 + flightMs(p, siteOf(p))) {
+            if (!id.equals(curId) && curT0 > 0 && now >= curT0 && now < curT0 + flightMs(p, siteOf(p))
+                    && !isOnHold(p, siteOf(p), curId)) {
                 render(context);
                 return;
             }
@@ -241,14 +244,32 @@ public class NextLaunchWidget extends AppWidgetProvider {
         }
         SharedPreferences.Editor e = p.edit().putString("id", id).putString("name", name).putLong("t0", t0)
                 .putString("image", imageUrl == null ? "" : imageUrl);
-        if (site != null) e.putString("site", site.toString()).putLong("siteAt", System.currentTimeMillis());
+        if (site != null) {
+            e.putString("site", site.toString()).putLong("siteAt", System.currentTimeMillis());
+            e.remove("bgHoldId").remove("bgHoldVal");
+        } else if (!id.equals(p.getString("bgHoldId", ""))) {
+            e.remove("bgHoldId").remove("bgHoldVal");
+        }
         e.apply();
         if (imageUrl != null && !imageUrl.isEmpty() && !imageUrl.equals(p.getString("imageFor", ""))) {
             if (downloadImage(context, imageUrl, IMAGE_FILE, false)) p.edit().putString("imageFor", imageUrl).apply();
         }
         listImage(context);
         render(context);
-        scheduleBackups(context, t0, flightMs(p, siteOf(p)));
+        JSONObject curSite = siteOf(p);
+        scheduleBackups(context, t0, flightMs(p, curSite), isOnHold(p, curSite, id));
+    }
+
+    /** background check (LaunchWatchJob) saw Hold/Delayed/TBD for the current launch - or saw it cleared */
+    static void setBackgroundHold(Context context, String id, boolean hold) {
+        if (id == null || id.isEmpty()) return;
+        SharedPreferences p = prefs(context);
+        boolean sameOverride = id.equals(p.getString("bgHoldId", "")) && p.getBoolean("bgHoldVal", false) == hold;
+        if (sameOverride) return;
+        p.edit().putString("bgHoldId", id).putBoolean("bgHoldVal", hold).apply();
+        JSONObject curSite = siteOf(p);
+        scheduleBackups(context, p.getLong("t0", 0), flightMs(p, curSite), isOnHold(p, curSite, p.getString("id", "")));
+        render(context);
     }
 
     /** the flight over: the next of the launches the site listed, or Launch Library's when it listed none ahead */
@@ -274,7 +295,9 @@ public class NextLaunchWidget extends AppWidgetProvider {
     private static boolean flightOver(Context context) {
         SharedPreferences p = prefs(context);
         long t0 = p.getLong("t0", 0);
-        return t0 > 0 && System.currentTimeMillis() >= t0 + flightMs(p, siteOf(p));
+        if (t0 <= 0) return false;
+        if (isOnHold(p, siteOf(p), p.getString("id", ""))) return false;
+        return System.currentTimeMillis() >= t0 + flightMs(p, siteOf(p));
     }
 
     /** how long after T-0 the site keeps the launch in its hero - its own figure for this launch, when it gave one */
@@ -299,11 +322,12 @@ public class NextLaunchWidget extends AppWidgetProvider {
         long t0 = p.getLong("t0", 0);
         long now = System.currentTimeMillis();
         long flightMs = flightMs(p, site);
+        boolean hold = isOnHold(p, site, id);
         long nextMinute = (now / 60000L + 1) * 60000L + 500;
         long next = Long.MAX_VALUE;
         if (big || small) {
             if (t0 > 0 && now < t0) next = Math.min(nextMinute, t0 + 300);
-            else if (t0 > 0 && now < t0 + flightMs)
+            else if (t0 > 0 && !hold && now < t0 + flightMs)
                 next = t0 + nextFlightChangeSec(site, id, (now - t0) / 1000.0, flightMs) * 1000L + 300;
         }
         if (list && !upcoming(context).isEmpty()) next = Math.min(next, nextMinute);
@@ -326,10 +350,12 @@ public class NextLaunchWidget extends AppWidgetProvider {
         long t0 = p.getLong("t0", 0);
         long now = System.currentTimeMillis();
         long flightMs = flightMs(p, site);
+        boolean hold = isOnHold(p, site, id);
         boolean ahead = t0 > 0 && now < t0;
-        boolean flying = t0 > 0 && !ahead && now < t0 + flightMs;
+        boolean flying = t0 > 0 && !ahead && !hold && now < t0 + flightMs;
         long elapsedMs = now - t0;
         String[] status = flying ? flightStatus(site, id, labels, elapsedMs / 1000.0) : null;
+        String holdLabel = labels.optString("hold", "HOLD / DELAYED");
 
         Bitmap photo = loadImage(context);
         Intent open = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -341,7 +367,8 @@ public class NextLaunchWidget extends AppWidgetProvider {
         // "Watch live" while the site's own button is red: from an hour before T-0 (earlier when the site already has
         // the broadcast) until the flight leaves the hero - a tap opens the app and starts the broadcast in it
         JSONObject live = id.equals(site.optString("id")) ? site.optJSONObject("live") : null;
-        boolean liveOn = (ahead || flying) && (now >= t0 - LIVE_BEFORE_MS || (live != null && live.optBoolean("early")));
+        boolean liveOn = (ahead || flying || (hold && t0 > 0 && now < t0 + flightMs))
+                && (now >= t0 - LIVE_BEFORE_MS || (live != null && live.optBoolean("early")));
         String liveText = live != null ? live.optString("label", "Watch live") : "Watch live";
         Bitmap pill = liveOn ? drawLivePill(context, liveText, rtl) : null;
         Intent watchIntent = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -363,7 +390,7 @@ public class NextLaunchWidget extends AppWidgetProvider {
                     ? drawFlight(context, wDp, hDp, rtl, st, labels.optString("current", "Current launch"), name,
                             labels.optString("status", "STATUS"), status[0], status[1], pillDp, pillAt)
                     : drawCountdown(context, wDp, hDp, rtl, st, site.optString("title", "SPACEX LAUNCH TRACKER"),
-                            labels.optString("next", "Next launch"), name, ahead ? t0 - now : -1, onHold(site, id), pillDp, pillAt);
+                            labels.optString("next", "Next launch"), name, ahead ? t0 - now : -1, hold, holdLabel, pillDp, pillAt);
             v.setImageViewBitmap(R.id.widget_text, text);
             if (pill != null) {
                 v.setImageViewBitmap(R.id.widget_live, pill);
@@ -377,7 +404,7 @@ public class NextLaunchWidget extends AppWidgetProvider {
             // what the picture says, for the screen reader
             v.setContentDescription(R.id.widget_text, flying
                     ? labels.optString("current", "Current launch") + ": " + name + ". " + status[0]
-                    : labels.optString("next", "Next launch") + ": " + name);
+                    : labels.optString("next", "Next launch") + ": " + name + (hold && !ahead ? ". " + holdLabel : ""));
             if (flying) {
                 // "T+00:08:39" as the site's: the clock gives "08:39" in the first hour, "1:08:39" after it
                 String format = elapsedMs < 3600_000L ? "T+00:%s" : elapsedMs < 36_000_000L ? "T+0%s" : "T+%s";
@@ -524,7 +551,7 @@ public class NextLaunchWidget extends AppWidgetProvider {
      * just above the time left; where it goes is written to pillAt (dp).
      */
     private static Bitmap drawCountdown(Context c, int wDp, int hDp, boolean rtl, Style st, String title, String label,
-                                        String name, long leftMs, boolean hold, float[] pillDp, float[] pillAt) {
+                                        String name, long leftMs, boolean hold, String holdLabel, float[] pillDp, float[] pillAt) {
         float s = scale(c, wDp, hDp), k = textScale(c, s);
         int W = Math.round(wDp * s), H = Math.round(hDp * s);
         Bitmap b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
@@ -544,11 +571,27 @@ public class NextLaunchWidget extends AppWidgetProvider {
         draw(cv, titleL, pad, padT);
         float titleBottom = padT + titleL.getHeight();
 
-        // the time left as the cards': the numbers in the mode's color, the letters smaller and muted, left to right
-        TextPaint cdPaint = paint(font(c, st.counter), 17 * k, countdownColor(st, leftMs, hold), 0);
-        CharSequence cd = leftMs > 0 ? counterText(leftMs, Math.round(13 * k), st.units) : "\u2014";
-        int cw = (int) Math.ceil(Layout.getDesiredWidth(cd, cdPaint)) + 1;
-        StaticLayout cdL = layout(cd, cdPaint, cw, 1, false);
+        // On Hold within 5 minutes of T-0 (or after T-0): show localized "HOLD / DELAYED" in amber, matching the site hero
+        boolean showHoldBanner = hold && leftMs <= 5 * 60 * 1000L;
+        TextPaint cdPaint;
+        CharSequence cd;
+        int cw;
+        StaticLayout cdL;
+        if (showHoldBanner) {
+            String hText = (holdLabel != null && !holdLabel.isEmpty()) ? holdLabel : "HOLD / DELAYED";
+            cd = mixed(hText, font(c, st.boldLatin), st.cover, font(c, st.boldOther));
+            cdPaint = paint(font(c, st.boldOther), 15 * k, 0xFFF59E0B, 0);
+            float maxHoldW = Math.max(1f, fullW * 0.48f);
+            fitToWidth(cd, cdPaint, maxHoldW);
+            cw = Math.min(Math.round(maxHoldW), (int) Math.ceil(Layout.getDesiredWidth(cd, cdPaint)) + 1);
+            cdL = layout(cd, cdPaint, cw, 1, rtl);
+        } else {
+            // the time left as the cards': the numbers in the mode's color, the letters smaller and muted, left to right
+            cdPaint = paint(font(c, st.counter), 17 * k, countdownColor(st, leftMs, hold), 0);
+            cd = leftMs > 0 ? counterText(leftMs, Math.round(13 * k), st.units) : "\u2014";
+            cw = (int) Math.ceil(Layout.getDesiredWidth(cd, cdPaint)) + 1;
+            cdL = layout(cd, cdPaint, cw, 1, false);
+        }
 
         int nameW = Math.max(1, Math.round(W - 2 * pad - cw - 12 * s));
         CharSequence nameText = mixed(name, font(c, st.nameLatin), st.cover, font(c, st.nameOther));
@@ -689,6 +732,13 @@ public class NextLaunchWidget extends AppWidgetProvider {
     /** the site's word that its hero's launch - this one - is on hold or scrubbed */
     static boolean onHold(JSONObject site, String id) {
         return id != null && id.equals(site.optString("id")) && site.optBoolean("hold", false);
+    }
+
+    /** whether the launch is on hold/delayed/scrubbed - background check overrides stale site JSON until app reopens */
+    static boolean isOnHold(SharedPreferences p, JSONObject site, String id) {
+        if (id == null || id.isEmpty()) return false;
+        if (id.equals(p.getString("bgHoldId", ""))) return p.getBoolean("bgHoldVal", false);
+        return onHold(site, id);
     }
 
     /** the text's size made smaller (never larger) until it fits the width on one line */
@@ -843,11 +893,11 @@ public class NextLaunchWidget extends AppWidgetProvider {
     }
 
     /** T-0 and the flight's end once more, in case the chain of redraws above was broken (the app updated, killed) */
-    private static void scheduleBackups(Context context, long t0, long flightMs) {
+    private static void scheduleBackups(Context context, long t0, long flightMs, boolean hold) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         long now = System.currentTimeMillis();
-        long[] at = { t0 + 1000, t0 + flightMs + 1000 };
+        long[] at = hold ? new long[] { 0, 0 } : new long[] { t0 + 1000, t0 + flightMs + 1000 };
         for (int i = 0; i < at.length; i++) {
             Intent intent = new Intent(context, NextLaunchWidget.class).setAction(ACTION_REFRESH);
             PendingIntent pi = PendingIntent.getBroadcast(context, 7700 + i, intent,
