@@ -23819,26 +23819,53 @@
             }
         };
 
-        // Verified recovered Super Heavy & Starship vehicles from Flights 15 & 16
-        // (excludes B22 from Flight 15, which diverted to an ocean splashdown and was lost).
-        // Future recovered flights are merged automatically from live mission data.
+        // Flown Block 3 (V3) Super Heavy & Starship vehicles from Flight 12 onward
+        // (includes all flown vehicles regardless of recovery outcome, matching Falcon 9).
+        // Future flights (Flight 17+) are merged automatically from live mission data.
         const RECOVERED_SUPERHEAVY_BASELINE = {
+            B19: {
+                flights: 1,
+                fallbackFlights: [{ id: 'starship-flight-12', name: 'Starship | Flight 12', date: '2026-05-22T12:00:00Z' }]
+            },
+            B20: {
+                flights: 1,
+                fallbackFlights: [{ id: 'ac897b9f-44d2-4ff4-8416-1a0a076e98a2', name: 'Starship | Flight 13', date: '2026-07-24T22:51:00Z' }]
+            },
+            B21: {
+                flights: 1,
+                fallbackFlights: [{ id: '7d1afb26-6f9c-429b-9ccf-29012fd1e519', name: 'Starship | Starlink Group 31-1 (Starship Flight 14)', date: '2026-09-28T12:48:59Z' }]
+            },
+            B22: {
+                flights: 1,
+                fallbackFlights: [{ id: '0f867f0c-5422-4d44-93b8-d7faaae7019b', name: 'Starship | Starlink Group 31-2 (Starship Flight 15)', date: '2026-11-13T22:47:36Z' }]
+            },
             B23: {
                 flights: 1,
                 fallbackFlights: [{ id: '82873f6f-dc68-46bd-a3cb-456a3871ed27', name: 'Starship | Starlink Group 31-3 (Starship Flight 16)', date: '2026-12-21T21:13:57Z' }]
             }
         };
         const RECOVERED_STARSHIP_BASELINE = {
+            S39: {
+                flights: 1,
+                fallbackFlights: [{ id: 'starship-flight-12', name: 'Starship | Flight 12', date: '2026-05-22T12:00:00Z' }]
+            },
+            S40: {
+                flights: 1,
+                fallbackFlights: [{ id: 'ac897b9f-44d2-4ff4-8416-1a0a076e98a2', name: 'Starship | Flight 13', date: '2026-07-24T22:51:00Z' }]
+            },
+            S41: {
+                flights: 1,
+                fallbackFlights: [{ id: '7d1afb26-6f9c-429b-9ccf-29012fd1e519', name: 'Starship | Starlink Group 31-1 (Starship Flight 14)', date: '2026-09-28T12:48:59Z' }]
+            },
             S42: {
                 flights: 1,
-                fallbackFlights: [{ id: '0f867f0c-5422-4d44-93b8-d7faaae7019b', name: 'Starship | Starlink Group 31-2 (Starship Flight 15)', date: '2026-11-13T20:00:00Z' }]
+                fallbackFlights: [{ id: '0f867f0c-5422-4d44-93b8-d7faaae7019b', name: 'Starship | Starlink Group 31-2 (Starship Flight 15)', date: '2026-11-13T22:47:36Z' }]
             },
             S43: {
                 flights: 1,
                 fallbackFlights: [{ id: '82873f6f-dc68-46bd-a3cb-456a3871ed27', name: 'Starship | Starlink Group 31-3 (Starship Flight 16)', date: '2026-12-21T21:13:57Z' }]
             }
         };
-        const LOST_SUPERHEAVY_SERIALS = new Set(['B22']);
 
         function normalizeSuperHeavySn(raw) {
             if (!raw) return null;
@@ -23887,11 +23914,10 @@
                 allMissions.forEach(m => {
                     if (m.category !== 'starship') return;
                     const sn = normalizeSuperHeavySn(m.boosterSerial) || normalizeSuperHeavySn(((m.booster || '').match(/(?:Booster\s*\d+|\bB\d{1,3}\b)/i) || [])[0]);
-                    if (!sn || LOST_SUPERHEAVY_SERIALS.has(sn)) return;
-                    const isOceanOrLost = m.landingSuccess === false || /ocean|splashdown|expendable/i.test(m.landing || '');
+                    if (!sn) return;
+                    const num = parseInt(sn.slice(1), 10);
+                    if (num < 19) return;
                     const fl = Number(m.boosterFlightNum) || 1;
-                    const isRecovered = (!isOceanOrLost && m.landingSuccess === true) || !!RECOVERED_SUPERHEAVY_BASELINE[sn] || fl >= 2;
-                    if (!isRecovered) return;
                     if (!stats[sn] || stats[sn] < fl) stats[sn] = fl;
                 });
                 return Object.entries(stats)
@@ -23909,10 +23935,9 @@
                     if (m.category !== 'starship') return;
                     const sn = normalizeStarshipSn(m.shipSerial) || normalizeStarshipSn(m.shipLabel);
                     if (!sn) return;
-                    const isOceanOrLost = m.shipLandingSuccess === false || /ocean|splashdown/i.test(m.shipLandingType || '');
+                    const num = parseInt(sn.slice(1), 10);
+                    if (num < 39) return;
                     const fl = Number(m.shipFlightNum) || 1;
-                    const isRecovered = (!isOceanOrLost && m.shipLandingSuccess === true) || !!RECOVERED_STARSHIP_BASELINE[sn] || fl >= 2;
-                    if (!isRecovered) return;
                     if (!stats[sn] || stats[sn] < fl) stats[sn] = fl;
                 });
                 return Object.entries(stats)
